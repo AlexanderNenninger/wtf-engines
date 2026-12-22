@@ -1,123 +1,139 @@
 # WTF, engines?
 
-> Surprising behaviour in DuckDB, Polars and Spark, with an explanation for each.
+> Three query engines, simple questions, and answers that get stranger as you
+> read on.
 
-Ask three query engines the same question and you usually get the same answer.
-This is a collection of the other times: small, runnable examples in the spirit
-of [wtfjs](https://github.com/denysdovhan/wtfjs) and
-[wtfpython](https://github.com/satwikkansal/wtfpython).
+You know databases. You have been bitten by floating-point numbers, you respect
+NULL, and you don't trust time zones. Good. This page starts with things you
+know and takes them away one at a time.
 
-They came up while building a tool that runs one query plan on several engines
-and expects one result. Some are bugs. Most are decisions, often good ones,
-that only look odd next to somebody else's equally good decision. Each entry
-says which it is:
+The engines are DuckDB, Polars and Spark. All three are excellent, and nearly
+everything here has a reason, often a good one. The examples come from building
+a tool that runs one query on all three and expects one answer, which is an
+efficient way of losing an argument with each of them.
 
-- **Bug**: wrong by the engine's own standards. The link shows where it stands.
-- **Documented**: the manual warned you.
-- **Design choice**: somebody had to pick, and they had a reason.
+Read it from the top. It has five levels:
 
-All three engines are excellent, and most of these examples need an unusual
-value to go wrong. Where that value is `1e308`, the entry says so.
+1. [Fine, everyone knows that](#level-1-fine-everyone-knows-that)
+2. [Hm](#level-2-hm)
+3. [Wait, what?](#level-3-wait-what)
+4. [That can't be right](#level-4-that-cant-be-right)
+5. [Completely bonkers](#level-5-completely-bonkers)
 
-## How to read the examples
+And then [what you can still rely on](#what-you-can-still-rely-on).
 
-Every output below was printed by the code above it, on the latest releases as
-of December 2026: **DuckDB 2.0.1**, **Polars 2.2.0**, **Spark 4.3.0**,
-**Ibis 12.0.0** and **PyArrow 27.0.0**. The engines run at their default
-settings, apart from a few options that keep Spark small and everything in UTC.
+**How to read the examples.** Each output was printed by the code above it, on
+the latest releases as of December 2026: DuckDB 2.0.1, Polars 2.2.0 and Spark
+4.3.0, with PyArrow 27.0.0. The engines run at their default settings, apart
+from a few options that keep Spark small and everything in UTC. `duckdb(sql)`,
+`spark(sql)` and `polars(function)` come from [wtf.py](wtf.py): they run one
+query and print the answer behind the engine's name, with `|` between columns
+and commas between the rows of a single column. Long error messages are cut.
 
-`duckdb(sql)`, `spark(sql)` and `polars(function)` come from [wtf.py](wtf.py).
-They run one query and print the answer behind the engine's name, with `|`
-between columns and commas between the rows of a single column. Error messages
-are cut to their first sentence, or to 120 characters. The SQL can be pasted into the engine's own
-shell.
+Each entry ends with a verdict. A **bug** is wrong by the engine's own
+standards, and the link shows where it stands. **Documented** means that the
+manual warned you. A **design choice** means that somebody had to pick.
 
-To run everything and compare it with this page, you need
-[uv](https://docs.astral.sh/uv/) and Java 17 or 21:
+You can [run it all yourself](#run-it-yourself).
 
-```bash
-uv run --python 3.13 --with-requirements requirements.txt run.py
-```
+## Level 1: Fine, everyone knows that
 
-Without uv, `pip install -r requirements.txt` and `python run.py` do the same.
-`python run.py sunday` runs one example.
+### 0.1 + 0.2 is not 0.3
 
-## Contents
+*You know that computers can't count in tenths.*
 
-- [Numbers](#numbers)
-  - [Two to the power of three is one](#two-to-the-power-of-three-is-one)
-  - [Dividing by zero, three ways](#dividing-by-zero-three-ways)
-  - [Minus seven divided by two](#minus-seven-divided-by-two)
-  - [127 + 1](#127--1)
-  - [49 / 49 is almost 1](#49--49-is-almost-1)
-  - [Nobody agrees on how to round 2.675](#nobody-agrees-on-how-to-round-2675)
-  - [The variance of two equal numbers is not a number](#the-variance-of-two-equal-numbers-is-not-a-number)
-  - [A column doesn't correlate with itself](#a-column-doesnt-correlate-with-itself)
-- [NaN and signed zero](#nan-and-signed-zero)
-  - [The maximum is not the largest value](#the-maximum-is-not-the-largest-value)
-  - [NaN rounded down is zero](#nan-rounded-down-is-zero)
-  - [A lonely NaN is perfectly constant](#a-lonely-nan-is-perfectly-constant)
-  - [Minus zero is not minus zero](#minus-zero-is-not-minus-zero)
-- [Decimals](#decimals)
-  - [2 = 1.5](#2--15)
-  - [-x is not 0 - x](#-x-is-not-0---x)
-  - [The median isn't in the middle](#the-median-isnt-in-the-middle)
-  - [The largest number is -1](#the-largest-number-is--1)
-- [Dates and times](#dates-and-times)
-  - [Add enough days and you travel back in time](#add-enough-days-and-you-travel-back-in-time)
-  - [1.5 seconds equals 1.5005 seconds](#15-seconds-equals-15005-seconds)
-  - [Casting a timestamp takes you to next year](#casting-a-timestamp-takes-you-to-next-year)
-  - [Sunday is 0, 1, 6 or 7](#sunday-is-0-1-6-or-7)
-- [NULL and nothing](#null-and-nothing)
-  - [Where do NULLs go?](#where-do-nulls-go)
-  - [The sum of nothing](#the-sum-of-nothing)
-  - [NOT IN returns nothing](#not-in-returns-nothing)
-- [Text](#text)
-  - [Uppercase letters, and a family turned around](#uppercase-letters-and-a-family-turned-around)
-- [The optimizer](#the-optimizer)
-  - [A filter copied to the wrong table](#a-filter-copied-to-the-wrong-table)
-  - [Joining an empty table divides by zero](#joining-an-empty-table-divides-by-zero)
-  - [Two columns that work, but not together](#two-columns-that-work-but-not-together)
-- [Reading files and tables](#reading-files-and-tables)
-  - [The NaN that disappears in a file](#the-nan-that-disappears-in-a-file)
-  - [Three rows go missing](#three-rows-go-missing)
-- [Ibis](#ibis)
-  - [One expression, two backends](#one-expression-two-backends)
-  - [Now is not now](#now-is-not-now)
-
-## Numbers
-
-### Two to the power of three is one
-
-<!-- examples/caret.py -->
+<!-- examples/tenths.py -->
 ```python
 import polars as pl
 from wtf import duckdb, polars, spark
 
-duckdb("SELECT 2 ^ 3, -2 ^ 2")
-spark("SELECT 2 ^ 3, -2 ^ 2")
-polars(lambda: pl.select(pl.lit(2) ^ pl.lit(3), minus=pl.lit(-2) ^ pl.lit(2)))
+duckdb("SELECT 0.1::DOUBLE + 0.2::DOUBLE = 0.3::DOUBLE, 0.1 + 0.2 = 0.3")
+spark("SELECT 0.1D + 0.2D = 0.3D, 0.1 + 0.2 = 0.3")
+polars(lambda: pl.select(pl.lit(0.1) + 0.2 == 0.3))
 ```
 
 ```text
-DuckDB  8.0 | 4.0
-Spark   1 | -4
-Polars  1 | -4
+DuckDB  false | true
+Spark   false | true
+Polars  false
 ```
 
-In DuckDB, `^` is the power operator, as in PostgreSQL. In Spark it is bitwise
-XOR, as in Java, and in Polars it is XOR, as in Python. `2 ^ 3` is a fine
-question in all of them, just not the same one.
+Doubles are binary, 0.1 has no exact binary form, and the errors show.
 
-The second column has a twist. DuckDB negates before it raises to a power,
-again like PostgreSQL, so `-2 ^ 2` is `(-2)²`, which is 4. A mathematician
-would say -4. So does Spark, by accident: that is what -2 XOR 2 happens to be.
+You may also know the second column. In SQL, a plain `0.1` is a `DECIMAL`, which
+does count in tenths, so the most famous bug in computing doesn't happen. All
+three engines agree on everything here. Enjoy it.
 
-**Documented** in [DuckDB](https://duckdb.org/docs/2.0/sql/functions/numeric)
-and [Spark](https://spark.apache.org/docs/4.3.0/api/sql/index.html). Write
-`power(2, 3)` or `.pow(3)` and everyone agrees.
+**Documented**, in every programming language since the 1980s.
 
-### Dividing by zero, three ways
+### NULL is not NULL
+
+*You know that NULL isn't a value.*
+
+<!-- examples/null_is_not_null.py -->
+```python
+import polars as pl
+from wtf import duckdb, polars, spark
+
+duckdb("SELECT NULL = NULL")
+spark("SELECT NULL = NULL")
+polars(lambda: pl.select(pl.lit(None) == pl.lit(None)))
+```
+
+```text
+DuckDB  NULL
+Spark   NULL
+Polars  NULL
+```
+
+It means "unknown". Are two unknowns equal? Unknown. Everybody agrees again,
+even Polars, which isn't a SQL database and didn't have to.
+
+**Documented**, and the reason for `IS NULL`.
+
+### NaN is not NaN
+
+*You know that NaN isn't equal to itself.*
+
+<!-- examples/nan_is_nan.py -->
+```python
+import polars as pl
+from wtf import answer, duckdb, polars, spark
+
+nan = float("nan")
+answer("Python", lambda: [(nan == nan, nan > 1)])
+duckdb("SELECT 'nan'::DOUBLE = 'nan'::DOUBLE, 'nan'::DOUBLE > 1")
+spark("SELECT double('nan') = double('nan'), double('nan') > 1")
+polars(lambda: pl.select(eq=pl.lit(nan) == nan, gt=pl.lit(nan) > 1))
+```
+
+```text
+Python  false | false
+DuckDB  true | true
+Spark   true | true
+Polars  true | true
+```
+
+You are right about Python, and about IEEE 754, the standard for floating-point
+numbers. You are wrong about all three engines.
+
+A database has to sort and group. If NaN is neither equal to nor larger than
+anything, you can't sort a column that contains one, and every NaN gets a group
+of its own. So all three engines decided, like PostgreSQL before them, that NaN
+equals NaN and is larger than every other number.
+
+Sensible. But that was one of the things everyone knows, and we are still on
+level 1.
+
+**Design choice**, the same one three times. Remember it. It comes back.
+
+## Level 2: Hm
+
+From here on, the engines disagree with each other. Nobody is wrong.
+
+### 1 / 0
+
+*Whatever else happens, surely an error is an error.*
 
 <!-- examples/divide_by_zero.py -->
 ```python
@@ -142,124 +158,159 @@ Spark   raises [DIVIDE_BY_ZERO] Division by zero
 Polars  inf | NULL
 ```
 
+It is infinity, NULL, NaN or an error, depending on whom you ask and how.
+
 DuckDB's `/` always divides as doubles, and IEEE 754 says that 1 / 0 is
 infinity. Its `//` divides integers, which have no infinity, so it raises.
-Its `%` on doubles gives NaN, which IEEE 754 also asks for.
-
-Spark raises everywhere, even for doubles, because its ANSI mode follows the
-SQL standard, and the standard treats division by zero as an error. Polars
-raises for neither: it gives infinity where the type has one and NULL where it
+Spark follows the SQL standard, in which dividing by zero is an error, even for
+doubles. Polars gives infinity where the type has one and NULL where it
 doesn't, and the other billion rows of the column survive.
 
-**Documented**, and all defensible. DuckDB can be told to raise with
+**Documented.** DuckDB can be told to raise with
 `ieee_floating_point_ops = false`, and Spark has `try_divide`.
 
-### Minus seven divided by two
+### 2 is not in the list, but we can't be sure
 
-<!-- examples/minus_seven.py -->
+*Dividing by zero was asking for trouble. Looking something up in a list isn't.*
+
+<!-- examples/not_in_null.py -->
 ```python
 import polars as pl
 from wtf import duckdb, polars, spark
 
-duckdb("SELECT -7 // 2, -7 % 2")
-spark("SELECT -7 div 2, -7 % 2")
-x = pl.DataFrame({"x": [-7]})
-polars(lambda: x.select(pl.col("x") // 2, mod=pl.col("x") % 2))
-duckdb("SELECT -7.5::DOUBLE % 2, fmod(-7.5, 2)")
+query = "SELECT x FROM (VALUES (1), (2)) t(x) WHERE x NOT IN (1, NULL)"
+duckdb(query)
+spark(query)
+polars(lambda: pl.DataFrame({"x": [1, 2]}).filter(~pl.col("x").is_in([1, None])))
 ```
 
 ```text
-DuckDB  -3 | -1
-Spark   -3 | -1
-Polars  -4 | 1
-DuckDB  -1.5 | 0.5
+DuckDB  (no rows)
+Spark   (no rows)
+Polars  2
 ```
 
-Integer division has to round, and there are two schools. DuckDB and Spark cut
-towards zero, like C, Java and most SQL databases. Polars rounds down, like
-Python. The remainder follows from the choice, since `a = (a // b) * b + a % b`
-must hold, so its sign follows the left operand in SQL and the right one in
-Polars.
+Is 2 in the list (1, NULL)?
 
-The last line is DuckDB on its own. `%` on doubles truncates, and `fmod`, which
-shares its name with the C function that truncates, rounds down.
+NULL means "unknown", so to SQL, the unknown value might be 2. The answer is
+"unknown" too, and `WHERE` keeps only rows that are certain. One NULL in the
+list, and `NOT IN` never returns a row. Polars checks whether 2 is one of the
+values, finds that it isn't, and keeps it.
 
-**Design choice**, and
-[documented](https://duckdb.org/docs/2.0/sql/functions/numeric) by DuckDB for
-both `//` and `%`.
+**Documented** as part of SQL, and a **design choice** in Polars. In SQL,
+`NOT EXISTS` is the safer way to write it.
 
-### 127 + 1
+### Where do NULLs go?
 
-<!-- examples/overflow.py -->
+*So a NULL can decide which rows you get. At least it can't affect their order.*
+
+<!-- examples/null_order.py -->
 ```python
 import polars as pl
 from wtf import duckdb, polars, spark
 
-duckdb("SELECT 127::TINYINT + 1::TINYINT")
-spark("SELECT 127Y + 1Y")
-polars(lambda: pl.DataFrame({"x": [127]}, {"x": pl.Int8}).select(pl.col("x") + 1))
-
-rows = "(VALUES (9223372036854775807), (1)) t(x)"
-duckdb(f"SELECT sum(x) FROM {rows}")
-spark(f"SELECT sum(x) FROM {rows}")
-polars(lambda: pl.DataFrame({"x": [2**63 - 1, 1]}).sum())
+for order in ("ASC", "DESC"):
+    print(order)
+    duckdb(f"SELECT x FROM (VALUES (1), (NULL), (2)) t(x) ORDER BY x {order}")
+    spark(f"SELECT x FROM (VALUES (1), (NULL), (2)) t(x) ORDER BY x {order}")
+    polars(lambda: pl.DataFrame({"x": [1, None, 2]}).sort("x", descending=order == "DESC"))
 ```
 
 ```text
-DuckDB  raises Out of Range Error: Overflow in addition of INT8 (127 + 1)!
-Spark   raises [BINARY_ARITHMETIC_OVERFLOW] 127S + 1S caused overflow
-Polars  -128
-DuckDB  9223372036854775808
-Spark   raises [ARITHMETIC_OVERFLOW] overflow
-Polars  -9223372036854775808
+ASC
+DuckDB  1, 2, NULL
+Spark   NULL, 1, 2
+Polars  NULL, 1, 2
+DESC
+DuckDB  2, 1, NULL
+Spark   2, 1, NULL
+Polars  NULL, 2, 1
 ```
 
-An 8-bit integer ends at 127. DuckDB and Spark raise. Polars wraps around to
-the other end, like NumPy, because a check on every addition costs speed in the
-loop that everything else depends on.
+It affects nothing else as much.
 
-For `sum`, the three make three choices. DuckDB adds up in 128 bits, so a sum
-of 64-bit integers has room to spare. Spark stays at 64 bits and raises. Polars
-widens the small integer types to 64 bits, and at 64 bits it wraps: two
-positive numbers, and a total of minus nine quintillion.
+The SQL standard says that NULLs belong at one end, and lets the implementation
+pick the end. DuckDB puts them last in both directions. Polars puts them first
+in both directions. Spark treats NULL as the smallest value, so it moves with
+the direction. Add a `LIMIT 10` to a column with NULLs, and the engine decides
+which rows you get after all.
 
-**Design choice.** The Polars docs mention the widening but not what happens
-at 64 bits. If your sums may get there, cast to `Int128` first.
+**Documented** in all three. `NULLS FIRST`, `NULLS LAST` and `nulls_last=True`
+settle it.
 
-### 49 / 49 is almost 1
+### Sunday is 0, 1, 6 or 7
 
-<!-- examples/forty_nine.py -->
+*Enough about missing values. Everybody can count to seven.*
+
+<!-- examples/sunday.py -->
+```python
+from datetime import date
+
+import polars as pl
+from wtf import duckdb, polars, spark
+
+duckdb("SELECT dayofweek(DATE '2026-12-20'), isodow(DATE '2026-12-20')")
+spark("SELECT dayofweek(DATE '2026-12-20'), weekday(DATE '2026-12-20')")
+polars(lambda: pl.select(pl.lit(date(2026, 12, 20)).dt.weekday()))
+```
+
+```text
+DuckDB  0 | 7
+Spark   1 | 6
+Polars  7
+```
+
+But from where? 20 December 2026 was a Sunday, and there are four ways to say
+so:
+
+- DuckDB's `dayofweek` counts from Sunday = 0, like PostgreSQL.
+- Spark's `dayofweek` counts from Sunday = 1, like MySQL and ODBC.
+- Spark's `weekday` counts from Monday = 0, like Python.
+- DuckDB's `isodow` and Polars's `weekday` count from Monday = 1, like
+  ISO 8601.
+
+So `dayofweek(d) = 1` runs on DuckDB and on Spark, and finds Mondays on one and
+Sundays on the other.
+
+**Documented** everywhere. Every one of these conventions is older than the
+engines.
+
+### Two to the power of three is one
+
+*Functions can have the same name and mean different things. Operators are
+mathematics.*
+
+<!-- examples/caret.py -->
 ```python
 import polars as pl
-from wtf import polars
+from wtf import duckdb, polars, spark
 
-x = pl.col("x")
-df = pl.DataFrame({"x": [49.0, 98.0]})
-polars(lambda: df.select(x / 49, floor=x // 49, mod=x % 49))
-polars(lambda: df.head(1).select(x / 49, floor=x // 49, mod=x % 49))
+duckdb("SELECT 2 ^ 3, -2 ^ 2")
+spark("SELECT 2 ^ 3, -2 ^ 2")
+polars(lambda: pl.select(pl.lit(2) ^ pl.lit(3), minus=pl.lit(-2) ^ pl.lit(2)))
 ```
 
 ```text
-Polars  0.9999999999999999 | 0.0 | 49.0
-        1.9999999999999998 | 1.0 | 49.0
-Polars  1.0 | 1.0 | 0.0
+DuckDB  8.0 | 4.0
+Spark   1 | -4
+Polars  1 | -4
 ```
 
-Dividing is slow and multiplying is fast. So when Polars divides a whole column
-by one number, it computes `1 / 49` once and multiplies by that. `1 / 49` isn't
-exact in binary, and 49 times the rounded value is a hair below 1.
+In DuckDB, `^` is the power operator, as in PostgreSQL. In Spark it is bitwise
+XOR, as in Java, and in Polars it is XOR, as in Python.
 
-For `/`, the error is in the sixteenth digit and nobody minds. `//` then rounds
-the hair down to 0, and `%` reports a remainder of 49 after dividing by 49.
-With a single row there is nothing to speed up, Polars really divides, and the
-answer is 1.
+The second column has a twist. DuckDB negates before it raises to a power,
+again like PostgreSQL, so `-2 ^ 2` is `(-2)²`, which is 4. A mathematician
+would say -4. So does Spark, by accident: that is what -2 XOR 2 happens to be.
 
-**Design choice.** Reported as
-[polars#30594](https://github.com/pola-rs/polars/issues/30594) and closed as
-intended: Polars promises no exact floating-point results. On integer
-columns, `//` and `%` are exact.
+**Documented** in [DuckDB](https://duckdb.org/docs/2.0/sql/functions/numeric)
+and [Spark](https://spark.apache.org/docs/4.3.0/api/sql/index.html). Write
+`power(2, 3)` or `.pow(3)` and everyone agrees.
 
 ### Nobody agrees on how to round 2.675
+
+*Then take one function with one name and one meaning, on numbers from a price
+list.*
 
 <!-- examples/rounding.py -->
 ```python
@@ -283,7 +334,7 @@ Python  2.67 | 1.0 | 2
 DuckDB  3 | 2
 ```
 
-Three engines, three different rows, and each has an argument.
+Three engines, three different rows.
 
 The double written as `2.675` is really 2.67499999999999982, and `1.005` is
 really 1.00499999999999989. DuckDB and Python round those exact values, so both
@@ -295,116 +346,52 @@ For 2.5 there is no rounding error to blame. DuckDB and Spark round halves away
 from zero, as taught in school. Polars and Python round them to the even
 neighbour, as taught in statistics, because always going up adds a bias.
 
-And then DuckDB's casts: `2.5` is a `DECIMAL` literal, and casting a decimal
-rounds halves away from zero. Casting a double rounds them to even. So `2.5`
-becomes 3 or 2, depending on what kind of 2.5 it is.
+DuckDB does both, in its casts. `2.5` is a `DECIMAL`, whose halves are rounded
+away from zero, and a double's halves go to the even neighbour. So `2.5` becomes
+3 or 2, depending on what kind of 2.5 it is.
 
-**Design choice**, all of it. Polars documents its default and takes
-`mode="half_away_from_zero"`. For money, use decimals.
+**Design choice**, all of it. For money, use decimals.
 
-### The variance of two equal numbers is not a number
+## Level 3: Wait, what?
 
-<!-- examples/huge_variance.py -->
-```python
-import polars as pl
-from wtf import duckdb, polars, spark
-
-duckdb("SELECT var_pop(x) FROM (VALUES (1e308), (1e308)) t(x)")
-spark("SELECT var_pop(x) FROM VALUES (1e308D), (1e308D) t(x)")
-polars(lambda: pl.DataFrame({"x": [1e308, 1e308]}).select(pl.col("x").var(ddof=0)))
-```
-
-```text
-DuckDB  0.0
-Spark   0.0
-Polars  nan
-```
-
-Two equal numbers have a variance of 0. Polars first adds them up to find the
-mean, and `1e308 + 1e308` is more than a double can hold. The mean becomes
-infinity, and everything after that is NaN. DuckDB and Spark update a running
-mean, value by value, and never form the big sum.
-
-**Bug**, if a small one. You need numbers around `1e308`, and the observable
-universe has only about `1e80` atoms. We found no report of it.
-
-### A column doesn't correlate with itself
-
-<!-- examples/tiny_correlation.py -->
-```python
-import polars as pl
-from wtf import duckdb, polars, spark
-
-for x in (1e-100, 1e-200):
-    duckdb(f"SELECT corr(x, x) FROM (VALUES ({x}), (-{x})) t(x)")
-    spark(f"SELECT corr(x, x) FROM VALUES ({x}D), (-{x}D) t(x)")
-    polars(lambda: pl.DataFrame({"x": [x, -x]}).select(pl.corr("x", "x")))
-```
-
-```text
-DuckDB  1.0
-Spark   raises [DIVIDE_BY_ZERO] Division by zero
-Polars  nan
-DuckDB  nan
-Spark   NULL
-Polars  nan
-```
-
-The correlation of a column with itself is 1, unless the numbers are tiny.
-
-A correlation divides by `sqrt(var(x) * var(y))`. At `1e-100` each variance is
-about `1e-200`, which a double can hold. Their product is about `1e-400`, which
-it can't, so it becomes 0. Spark then divides by zero and says so. Polars
-divides 0 by 0 and gets NaN. DuckDB computes `sqrt(var(x)) * sqrt(var(y))`,
-which costs one more square root and gives the right answer.
-
-At `1e-200` the variances themselves become 0 and the column looks constant.
-A constant has no correlation, which DuckDB and Polars write as NaN. Spark
-returns NULL, a guard that is
-[new in 4.3](https://issues.apache.org/jira/browse/SPARK-58213).
-
-**Bug** at `1e-100` in Spark and Polars, though a rare one: the trouble starts
-at values around `1e-81`, where both say 0.9. We found no report of it.
-
-## NaN and signed zero
+So the engines disagree with each other. At least each of them agrees with
+itself.
 
 ### The maximum is not the largest value
+
+*The largest value is the one that sorts last.*
 
 <!-- examples/maximum_of_nan.py -->
 ```python
 import polars as pl
 from wtf import duckdb, polars, spark
 
-duckdb("SELECT max(x), 'nan'::DOUBLE > 'inf'::DOUBLE FROM (VALUES (1::DOUBLE), ('nan')) t(x)")
-spark("SELECT max(x), double('nan') > double('inf') FROM VALUES (1D), (double('nan')) t(x)")
+duckdb("SELECT max(x) FROM (VALUES (1::DOUBLE), ('nan')) t(x)")
+spark("SELECT max(x) FROM VALUES (1D), (double('nan')) t(x)")
 
 x = pl.col("x")
 df = pl.DataFrame({"x": [1.0, float("nan")]})
-polars(lambda: df.select(x.max(), bigger=pl.lit(float("nan")) > float("inf")))
-polars(lambda: df.select(x.sort().last()))
+polars(lambda: df.select(x.max(), last=x.sort().last()))
 ```
 
 ```text
-DuckDB  nan | true
-Spark   nan | true
-Polars  1.0 | true
-Polars  nan
+DuckDB  nan
+Spark   nan
+Polars  1.0 | nan
 ```
 
-IEEE 754 says that NaN isn't equal to anything, itself included, and isn't
-greater or smaller than anything either. That makes it impossible to sort, so
-all three engines quietly disagree with IEEE 754: NaN is equal to itself and
-greater than infinity.
-
-DuckDB and Spark apply that to `max` as well. Polars doesn't. Its `max` skips
-NaN like a missing value, while `sort` puts NaN last, so the maximum and the
-last value of the sorted column are different numbers.
+You remember from level 1 that NaN is larger than every other number. DuckDB and
+Spark apply that to `max`. Polars doesn't: `max` skips NaN like a missing value,
+while `sort` puts it last. The maximum of the column and the last value of the
+sorted column are different numbers.
 
 **Documented** in [Polars](https://docs.pola.rs/api/python/stable/reference/expressions/api/polars.Expr.max.html),
 which has `nan_max` for the other answer. One NaN in a billion measurements
 usually isn't the maximum anybody was looking for.
 
 ### NaN rounded down is zero
+
+*Skipped or not, a NaN stays a NaN. That is its one job.*
 
 <!-- examples/floor_of_nan.py -->
 ```python
@@ -430,16 +417,18 @@ Spark's `floor` returns a `BIGINT`, not a double, and integers have no NaN.
 Something has to give. For infinity, Spark raises. For a cast of NaN, Spark
 raises. For `floor` of NaN, you get 0, a perfectly plausible number.
 
-The 0 comes from Java, where casting NaN to a `long` gives 0. A
+The 0 comes from Java, where casting NaN to a `long` gives 0. When overflow
+checks were [added to `floor`](https://issues.apache.org/jira/browse/SPARK-58052)
+in 4.3, NaN was left alone on purpose, as a
 [comment in the source](https://github.com/apache/spark/blob/v4.3.0/sql/api/src/main/scala/org/apache/spark/sql/catalyst/util/MathUtils.scala#L126-L136)
-says that this is kept on purpose, to match earlier versions, from when
-overflow checks were
-[added to `floor`](https://issues.apache.org/jira/browse/SPARK-58052) in 4.3.
+explains, to match earlier versions.
 
 **Design choice**, for compatibility. Changing it would break somebody's
 nightly job.
 
 ### A lonely NaN is perfectly constant
+
+*That was a conversion. If you stay with doubles, NaN can't get lost.*
 
 <!-- examples/lonely_nan.py -->
 ```python
@@ -460,111 +449,89 @@ Polars  nan
 ```
 
 A single value doesn't vary, so DuckDB has a shortcut: with one row, the
-population variance is 0, whatever the value. If the value is NaN, that turns
-"no idea" into "no variation at all". With a second row, DuckDB does the
-calculation, and the NaN is back.
+population variance is 0, whatever the value. If the value is NaN, "no idea"
+becomes "no variation at all". With a second row, DuckDB does the calculation,
+and the NaN is back.
 
 **Bug**, reported as [duckdb#28329](https://github.com/duckdb/duckdb/issues/28329)
 and open. It matters for `GROUP BY`, where groups of one row are common.
 
-### Minus zero is not minus zero
+### Casting a timestamp takes you to next year
 
-<!-- examples/minus_zero.py -->
+*Fine, NaN is cursed. Let's use ordinary values, such as a timestamp.*
+
+<!-- examples/new_year.py -->
 ```python
-from wtf import duckdb, spark
+from datetime import datetime
 
-duckdb("SELECT -0.0, -(0.0::DOUBLE)")
-spark("SELECT -0.0, -0.0D")
+import polars as pl
+from wtf import duckdb, polars
 
-duckdb("SELECT min(x), max(x) FROM (VALUES (0::DOUBLE), (-(0::DOUBLE))) t(x)")
-duckdb("SELECT min(x), max(x) FROM (VALUES (-(0::DOUBLE)), (0::DOUBLE)) t(x)")
+party = "TIMESTAMP '2026-12-31 23:59:59.5'"
+duckdb(f"SELECT {party}::TIMESTAMP_S")
+duckdb(f"SELECT date_trunc('second', {party})")
+duckdb(f"SELECT year({party}), year({party}::TIMESTAMP_S)")
+
+df = pl.DataFrame({"t": [datetime(2026, 12, 31, 23, 59, 59, 999_500)]})
+polars(lambda: df.select(pl.col("t").cast(pl.Datetime("ms"))))
 ```
 
 ```text
-DuckDB  0.0 | -0.0
-Spark   0.0 | -0.0
-DuckDB  -0.0 | -0.0
-DuckDB  0.0 | 0.0
+DuckDB  2027-01-01 00:00:00
+DuckDB  2026-12-31 23:59:59
+DuckDB  2026 | 2027
+Polars  2026-12-31 23:59:59.999000
 ```
 
-In SQL, `0.0` is a `DECIMAL`. Decimals have only one zero, so `-0.0` is `0.0`.
-Doubles have two, and negating a double zero gives the other one. Spark's `D`
-suffix makes the literal a double.
+Half a second before midnight on New Year's Eve, cast to whole seconds. DuckDB
+rounds to the nearest second, and the nearest second is next year. `date_trunc`
+cuts the fraction off and stays at the party.
 
-The two zeros compare as equal, so neither is the minimum. DuckDB's `min` and
-`max` keep the last of several equal values. Hence a column of both zeros has a
-minimum equal to its maximum, and row order decides which zero you see.
+Rounding is the more accurate of the two, and PostgreSQL's `timestamp(0)` does
+the same. It is surprising because a cast to `DATE` cuts off, and because
+Polars cuts off when it converts to a coarser unit.
 
-**Design choice**, and invisible until you compute `1 / x` or compare
-bytes.
+**Design choice.** Use `date_trunc` when the year matters more than the
+half second.
 
-## Decimals
+### 1.5 seconds equals 1.5005 seconds
 
-### 2 = 1.5
+*A conversion may lose something. But nobody converts anything here, we only
+compare.*
 
-<!-- examples/two_is_one_and_a_half.py -->
+<!-- examples/half_a_millisecond.py -->
 ```python
 import polars as pl
-from wtf import duckdb, polars, spark
+from wtf import duckdb, polars
 
-two, less = "CAST(2 AS DECIMAL(38, 0))", "CAST(1.5 AS DECIMAL(38, 10))"
-spark(f"SELECT {two} = {less}, {two} > {less}")
-duckdb(f"SELECT {two} = {less}, {two} > {less}")
-
-df = pl.select(two=pl.lit(2).cast(pl.Decimal(38, 0)), less=pl.lit("1.5").cast(pl.Decimal(38, 10)))
-polars(lambda: df.select(eq=pl.col("two") == pl.col("less"), gt=pl.col("two") > pl.col("less")))
+df = pl.DataFrame({"ms": [1500], "us": [1_500_500]}).select(
+    pl.col("ms").cast(pl.Datetime("ms")),  # 1.5 s after the epoch
+    pl.col("us").cast(pl.Datetime("us")),  # 1.5005 s
+)
+polars(lambda: df.select(eq=pl.col("ms") == pl.col("us"), lt=pl.col("ms") < pl.col("us")))
+duckdb("SELECT ms = us, ms < us FROM df", df=df)
 ```
 
 ```text
-Spark   true | false
+Polars  true | false
 DuckDB  false | true
-Polars  false | true
 ```
 
-Our favourite. To compare two decimals, an engine first gives them the same
-type. A `DECIMAL(38, 0)` and a `DECIMAL(38, 10)` would need 48 digits to keep
-everything, and all three engines stop at 38. Spark keeps the digits before the
-point and gives up those after it. So 1.5 is rounded to 2, and then 2 equals 2.
+Polars stores timestamps in milliseconds, microseconds or nanoseconds. To
+compare two units, it converts to one of them, and it picks the coarser. The
+extra half millisecond is cut off, and the two are equal.
 
-It isn't only `=`. The same happens to `<`, `IN` and join keys, so a join
-can match 2 with 1.5. Nothing warns you.
+DuckDB converts to the finer unit. The price is that a timestamp far in the
+future may not fit there. That is the choice: a slightly wrong comparison, or
+an overflow.
 
-DuckDB keeps the digits after the point, and raises an error if the number then
-has no room. Polars compares the exact values.
-
-You need decimals with nearly 38 digits. That sounds exotic, but it is what
-people declare when they don't want to think about the size.
-
-**Bug**, [SPARK-62676](https://issues.apache.org/jira/browse/SPARK-62676), fixed
-for Spark 4.4.0, which isn't out yet.
-
-### -x is not 0 - x
-
-<!-- examples/minus_x.py -->
-```python
-from wtf import duckdb, spark
-
-x = "CAST('12345678901234567890123456789012345678' AS DECIMAL(38, 0))"
-spark(f"SELECT -{x}")
-spark(f"SELECT 0 - {x}")
-duckdb(f"SELECT -{x}")
-```
-
-```text
-Spark   -12345678901234567890123456789012350000
-Spark   -12345678901234567890123456789012345678
-DuckDB  -12345678901234567890123456789012345678
-```
-
-A Spark decimal holds up to 38 digits. Under it is a Scala `BigDecimal`, whose
-arithmetic rounds to 34 digits unless told otherwise. Subtraction tells it
-otherwise. Negation forgot, so the last four digits turn into zeros. `abs`
-negates negative numbers, so it has the same problem.
-
-**Bug**, [SPARK-45438](https://issues.apache.org/jira/browse/SPARK-45438), fixed
-for Spark 4.4.0. Numbers of up to 34 digits were never affected.
+**Design choice**, with an open discussion in
+[polars#22435](https://github.com/pola-rs/polars/issues/22435). It is easy to
+meet, because not every tool that writes your files uses the same unit.
 
 ### The median isn't in the middle
+
+*Use exact decimals, then, all of one type, and nothing to convert.*
 
 <!-- examples/median.py -->
 ```python
@@ -586,20 +553,26 @@ Polars  1.55
 DuckDB  900719925474099301 | 900719925474099328 | 900719925474099303
 ```
 
-The median of an even number of values lies halfway between the middle two.
-Halfway between 1.5 and 1.6 is 1.55, but in DuckDB the median of a
-`DECIMAL(2, 1)` is a `DECIMAL(2, 1)`, with one digit after the point. The rest
-is cut off.
+Halfway between 1.5 and 1.6 is 1.55. But in DuckDB the median of a `DECIMAL(2,
+1)` is a `DECIMAL(2, 1)`, with one digit after the point, and the rest is cut
+off.
 
-The last line is stranger: that median is larger than the maximum. For decimals
-of this size, DuckDB interpolates in doubles, which have about 16 digits. These
-numbers have 18.
+The last line has no digits after the point to lose, and it is stranger: the
+median is larger than the maximum. For decimals of this size, DuckDB
+interpolates in doubles, which have about 16 digits. These numbers have 18.
 
 **Bug** or design choice, depending on whom you ask. The truncation is reported
 as [duckdb#30602](https://github.com/duckdb/duckdb/issues/30602) and open. Cast
 to `DOUBLE` first if you want 1.55.
 
+## Level 4: That can't be right
+
+A median that is off by a little is a rounding problem. The answers on this
+level aren't off by a little, and none of them comes with a warning.
+
 ### The largest number is -1
+
+*Rounding may cost you the last digit. It won't cost you the first.*
 
 <!-- examples/hugeint_in_arrow.py -->
 ```python
@@ -615,17 +588,18 @@ decimal128(38, 0)
 -1
 ```
 
-`UHUGEINT` is DuckDB's unsigned 128-bit integer, and this is its largest value.
-Arrow has no 128-bit integers. The closest type is a `decimal128`, which has the
-same 128 bits but uses the first one for the sign. DuckDB copies the bits, and
-all ones means -1.
+`UHUGEINT` is DuckDB's unsigned 128-bit integer, and this is its largest value,
+handed to Arrow. Arrow has no 128-bit integers. The closest type is a
+`decimal128`, which has the same 128 bits but uses the first one for the sign.
+DuckDB copies the bits, and all ones means -1.
 
 **Bug**, [duckdb-python#568](https://github.com/duckdb/duckdb-python/issues/568),
 open. It takes values of 2¹²⁷ or more, which is about `1.7e38`.
 
-## Dates and times
-
 ### Add enough days and you travel back in time
+
+*That was a number leaving the building. Inside one engine, adding makes things
+larger.*
 
 <!-- examples/date_add.py -->
 ```python
@@ -654,355 +628,17 @@ Go past the end, and you come out at the beginning, in 5,877,588 BC.
 
 Polars has its own time machine. The date would fit, but the `duration` is
 counted in microseconds, and 200 million days of those don't fit into 64 bits.
-It takes about 292,000 years to get there. The year should be 549605.
-
-DuckDB raises when it runs out of dates.
+The year should be 549605. DuckDB raises when it runs out of dates.
 
 **Bug** twice, and fixed twice: in Spark for 4.5.0
 ([SPARK-59859](https://issues.apache.org/jira/browse/SPARK-59859)) and in
 Polars after 2.2.0 ([polars#31129](https://github.com/pola-rs/polars/pull/31129)).
 Neither release is out yet.
 
-### 1.5 seconds equals 1.5005 seconds
+### The row that disappears in a file
 
-<!-- examples/half_a_millisecond.py -->
-```python
-import polars as pl
-from wtf import duckdb, polars
-
-df = pl.DataFrame({"ms": [1500], "us": [1_500_500]}).select(
-    pl.col("ms").cast(pl.Datetime("ms")),  # 1.5 s after the epoch
-    pl.col("us").cast(pl.Datetime("us")),  # 1.5005 s
-)
-polars(lambda: df.select(eq=pl.col("ms") == pl.col("us"), lt=pl.col("ms") < pl.col("us")))
-duckdb("SELECT ms = us, ms < us FROM df", df=df)
-```
-
-```text
-Polars  true | false
-DuckDB  false | true
-```
-
-Polars stores timestamps in milliseconds, microseconds or nanoseconds. To
-compare two units, it converts to one of them, and it picks the coarser. The
-extra half millisecond is cut off, and the two are equal.
-
-DuckDB converts to the finer unit. The price is that a timestamp far in the
-future may not fit there, and that is why Polars does it the other way round:
-a slightly wrong comparison, or an overflow.
-
-**Design choice**, with an open discussion in
-[polars#22435](https://github.com/pola-rs/polars/issues/22435). It is easy to
-meet: pandas, Spark and Parquet files don't all use the same unit.
-
-### Casting a timestamp takes you to next year
-
-<!-- examples/new_year.py -->
-```python
-from datetime import datetime
-
-import polars as pl
-from wtf import duckdb, polars
-
-party = "TIMESTAMP '2026-12-31 23:59:59.5'"
-duckdb(f"SELECT {party}::TIMESTAMP_S")
-duckdb(f"SELECT date_trunc('second', {party})")
-duckdb(f"SELECT year({party}), year({party}::TIMESTAMP_S)")
-
-df = pl.DataFrame({"t": [datetime(2026, 12, 31, 23, 59, 59, 999_500)]})
-polars(lambda: df.select(pl.col("t").cast(pl.Datetime("ms"))))
-```
-
-```text
-DuckDB  2027-01-01 00:00:00
-DuckDB  2026-12-31 23:59:59
-DuckDB  2026 | 2027
-Polars  2026-12-31 23:59:59.999000
-```
-
-Half a second before midnight on New Year's Eve, cast to whole seconds.
-DuckDB rounds to the nearest second, and the nearest second is next year.
-`date_trunc` cuts the fraction off and stays at the party.
-
-Rounding is the more accurate of the two, and PostgreSQL's `timestamp(0)` does
-the same. It is surprising because a cast to `DATE` cuts off, and because
-Polars cuts off when it converts to a coarser unit.
-
-**Design choice.** Use `date_trunc` when the year matters more than the
-half second.
-
-### Sunday is 0, 1, 6 or 7
-
-<!-- examples/sunday.py -->
-```python
-from datetime import date
-
-import polars as pl
-from wtf import duckdb, polars, spark
-
-duckdb("SELECT dayofweek(DATE '2026-12-20'), isodow(DATE '2026-12-20')")
-spark("SELECT dayofweek(DATE '2026-12-20'), weekday(DATE '2026-12-20')")
-polars(lambda: pl.select(pl.lit(date(2026, 12, 20)).dt.weekday()))
-```
-
-```text
-DuckDB  0 | 7
-Spark   1 | 6
-Polars  7
-```
-
-20 December 2026 was a Sunday, and there are four ways to say so.
-
-- DuckDB's `dayofweek` counts from Sunday = 0, like PostgreSQL.
-- Spark's `dayofweek` counts from Sunday = 1, like MySQL and ODBC.
-- Spark's `weekday` counts from Monday = 0, like Python.
-- DuckDB's `isodow` and Polars's `weekday` count from Monday = 1, like
-  ISO 8601.
-
-So `dayofweek(d) = 1` is Monday in DuckDB and Sunday in Spark, and the query
-runs on both.
-
-**Documented** everywhere. Every one of these conventions is older than the
-engines.
-
-## NULL and nothing
-
-### Where do NULLs go?
-
-<!-- examples/null_order.py -->
-```python
-import polars as pl
-from wtf import duckdb, polars, spark
-
-for order in ("ASC", "DESC"):
-    print(order)
-    duckdb(f"SELECT x FROM (VALUES (1), (NULL), (2)) t(x) ORDER BY x {order}")
-    spark(f"SELECT x FROM (VALUES (1), (NULL), (2)) t(x) ORDER BY x {order}")
-    polars(lambda: pl.DataFrame({"x": [1, None, 2]}).sort("x", descending=order == "DESC"))
-```
-
-```text
-ASC
-DuckDB  1, 2, NULL
-Spark   NULL, 1, 2
-Polars  NULL, 1, 2
-DESC
-DuckDB  2, 1, NULL
-Spark   2, 1, NULL
-Polars  NULL, 2, 1
-```
-
-The SQL standard requires NULLs to be sorted to one end, and leaves the choice
-of the end to the implementation. Three engines found three answers:
-
-- DuckDB puts them last, whatever the direction.
-- Polars puts them first, whatever the direction.
-- Spark treats NULL as the smallest value, so it moves with the direction.
-
-Add a `LIMIT 10` to a column with NULLs, and the engine decides which rows you
-get.
-
-**Documented** in all three. `NULLS FIRST`, `NULLS LAST` and `nulls_last=True`
-settle it.
-
-### The sum of nothing
-
-<!-- examples/sum_of_nothing.py -->
-```python
-import polars as pl
-from wtf import duckdb, polars, spark
-
-query = "SELECT sum(x), max(x), array_agg(x) FROM (VALUES (1)) t(x) WHERE x > 1"
-duckdb(query)
-spark(query)
-
-x = pl.col("x")
-nothing = pl.DataFrame({"x": [1]}).filter(x > 1)
-polars(lambda: nothing.select(x.sum(), max=x.max(), list=x.implode()))
-```
-
-```text
-DuckDB  NULL | NULL | NULL
-Spark   NULL | NULL | []
-Polars  0 | NULL | []
-```
-
-No rows match. In SQL, the sum of no rows is NULL, which has annoyed people for
-decades. Polars says 0, as a mathematician would, and as `sum([])` does in
-Python. All agree that nothing has no maximum.
-
-DuckDB also gives NULL for the list of no values, following the rule for
-aggregates in SQL. Spark gives an empty list, which is what the values really
-add up to. So Spark is a SQL engine for `sum` and a mathematician for lists.
-
-**Documented**, and the SQL standard is behind most of it.
-
-### NOT IN returns nothing
-
-<!-- examples/not_in_null.py -->
-```python
-import polars as pl
-from wtf import duckdb, polars, spark
-
-query = "SELECT x FROM (VALUES (1), (2)) t(x) WHERE x NOT IN (1, NULL)"
-duckdb(query)
-spark(query)
-polars(lambda: pl.DataFrame({"x": [1, 2]}).filter(~pl.col("x").is_in([1, None])))
-```
-
-```text
-DuckDB  (no rows)
-Spark   (no rows)
-Polars  2
-```
-
-2 is not in the list (1, NULL), or is it? In SQL, NULL means "unknown", so the
-unknown value might be 2. The answer is "unknown" too, and `WHERE` keeps only
-rows that are certain. One NULL in the list, and `NOT IN` never returns a row.
-
-Polars checks whether 2 is one of the values, finds that it isn't, and keeps it.
-
-**Documented** as part of SQL for DuckDB and Spark, and a **design choice** in
-Polars. In SQL, `NOT EXISTS` is the safer way to write it.
-
-## Text
-
-### Uppercase letters, and a family turned around
-
-<!-- examples/sharp_s.py -->
-```python
-import polars as pl
-from wtf import duckdb, polars, spark
-
-query = "SELECT upper('straße'), length(upper('straße')), reverse('👩‍👩‍👧')"
-duckdb(query)
-spark(query)
-s = pl.lit("straße").str.to_uppercase()
-polars(lambda: pl.select(s, n=s.str.len_chars(), r=pl.lit("👩‍👩‍👧").str.reverse()))
-```
-
-```text
-DuckDB  'STRAẞE' | 6 | '👩‍👩‍👧'
-Spark   'STRASSE' | 7 | '👧‍👩‍👩'
-Polars  'STRASSE' | 7 | '👩‍👩‍👧'
-```
-
-The German `ß` had no capital form for most of its life, so the uppercase of
-`straße` is `STRASSE`, one letter longer. Spark and Polars follow the full
-Unicode rules and do that. DuckDB maps one character to one character, so it
-uses `ẞ`, which has been official in German since 2017. Both spellings are
-correct German. They aren't equal.
-
-The family emoji is five code points: woman, joiner, woman, joiner, girl. Spark
-reverses code points, and the child moves to the front. DuckDB and Polars
-reverse what a reader sees as one character, so there is nothing to reverse.
-
-**Design choice** for the emoji. DuckDB's case mapping is discussed in
-[duckdb#30208](https://github.com/duckdb/duckdb/issues/30208).
-
-## The optimizer
-
-An optimizer may change how a query runs but not what it returns. Errors are
-the grey area: if a row is going to be thrown away, may it still blow up first?
-
-### A filter copied to the wrong table
-
-<!-- examples/copied_filter.py -->
-```python
-from wtf import duckdb, spark
-
-t = "(VALUES (1L), (2L)) t(i)"
-u = "(VALUES (1L), (9223372036854775807L)) u(k)"
-spark(f"SELECT i FROM {t} JOIN {u} ON i = k")
-spark(f"SELECT i FROM {t} JOIN {u} ON i = k WHERE i + i > 1")
-duckdb(f"SELECT i FROM {t} JOIN {u} ON i = k WHERE i + i > 1".replace("L)", "::BIGINT)"))
-```
-
-```text
-Spark   1
-Spark   raises [ARITHMETIC_OVERFLOW] overflow
-DuckDB  1
-```
-
-The query runs. Then we add a filter on `i`, whose values are 1 and 2, and it
-fails with an overflow. Neither 1 + 1 nor 2 + 2 is that large.
-
-Spark reasons that `i = k`, so whatever holds for `i` must hold for `k`. It
-copies the filter to the other table, to drop rows before the join: `k + k > 1`.
-That is clever, and normally a win. But `k` also contains the largest 64-bit
-integer, on a row that the join would have dropped. Doubling that overflows.
-
-**Bug**, [SPARK-60985](https://issues.apache.org/jira/browse/SPARK-60985), fixed
-for Spark 4.4.0, which doesn't copy filters that can fail. Until then,
-`spark.sql.constraintPropagation.enabled = false` turns the copying off.
-
-### Joining an empty table divides by zero
-
-<!-- examples/empty_join.py -->
-```python
-from wtf import duckdb
-
-setup = """
-    CREATE TABLE a AS FROM (VALUES (1, 0), (2, 5)) t(k, x);
-    CREATE TABLE b (k INTEGER);
-"""
-query = "SELECT count(*) FROM a JOIN b USING (k) WHERE 10 // x > 1"
-duckdb(setup + query)
-duckdb(setup + "INSERT INTO b VALUES (2);" + query)
-```
-
-```text
-DuckDB  raises Invalid Input Error: Division by zero in expression (10 // x)
-DuckDB  1
-```
-
-Table `b` is empty, so the join is empty, and there is nothing to filter. The
-query fails anyway. Add a row to `b` and it works.
-
-DuckDB moves the filter below the join, into the scan of `a`, where it meets the
-row with `x = 0`. When `b` has rows, DuckDB notices which keys it contains and
-skips the other rows of `a` early, so the zero is gone before the division. When
-`b` is empty, that step doesn't happen.
-
-**Bug**, reported as [duckdb#29616](https://github.com/duckdb/duckdb/issues/29616)
-and open. `nullif(x, 0)` makes the division safe wherever it runs.
-
-### Two columns that work, but not together
-
-<!-- examples/shared_cast.py -->
-```python
-import polars as pl
-from wtf import polars
-
-def digits_plus(n):
-    x = pl.col("x")
-    return pl.when(x == "1").then(x.cast(pl.Int64) + n)
-
-df = pl.LazyFrame({"x": ["1", "a"]})
-polars(lambda: df.select(a=digits_plus(1)))
-polars(lambda: df.select(b=digits_plus(2)))
-polars(lambda: df.select(a=digits_plus(1), b=digits_plus(2)))
-```
-
-```text
-Polars  2, NULL
-Polars  3, NULL
-Polars  raises InvalidOperationError: conversion from `str` to `i64` failed in column 'x' for 1 out of 1 values: ["a"]
-```
-
-Each column casts only the rows that hold a digit. Each works alone. Ask for
-both in one query, and the cast fails on `'a'`, the row that both of them skip.
-
-Polars notices that both columns contain the same cast and computes it only
-once, before the `when`. Out there, nothing protects it from `'a'`.
-
-**Bug**, [polars#30746](https://github.com/pola-rs/polars/issues/30746), open.
-`cast(pl.Int64, strict=False)` gives NULL instead of an error and works in
-both places.
-
-## Reading files and tables
-
-### The NaN that disappears in a file
+*Very funny, but nobody has 200 million days. With small numbers, a filter finds
+what is there.*
 
 <!-- examples/parquet_nan.py -->
 ```python
@@ -1031,9 +667,9 @@ DuckDB  1
 DuckDB  1
 ```
 
-The file has two values, 0.5 and NaN. All three engines count NaN as larger than
-100, so one row matches. DuckDB and Spark find none, until DuckDB has copied the
-file into a table.
+The file has two rows, 0.5 and NaN. NaN is larger than every other number,
+still, so one row matches. DuckDB and Spark find none, until DuckDB has copied
+the file into a table.
 
 A Parquet file stores the smallest and largest value of each column chunk, so
 that readers can skip chunks. The format tells writers to leave NaN out of it.
@@ -1041,8 +677,6 @@ This file therefore says "at most 0.5", and a reader looking for `x > 100`
 skips the whole chunk, NaN included. The
 [format](https://github.com/apache/parquet-format/blob/master/src/main/thrift/parquet.thrift)
 also says that a reader looking for NaN should ignore these numbers.
-
-`max(x)` on the file has the same problem in DuckDB: it answers 0.5.
 
 **Documented** in [DuckDB](https://duckdb.org/docs/2.0/data/parquet/overview),
 which has the option `can_have_nan`, off by default because skipping chunks is
@@ -1053,6 +687,9 @@ is a NaN. For Spark we found no report. There,
 `spark.sql.parquet.filterPushdown = false` finds the row.
 
 ### Three rows go missing
+
+*NaN again. Without it, and without a filter, a table has as many rows as it
+has.*
 
 <!-- examples/empty_batch.py -->
 ```python
@@ -1074,79 +711,331 @@ Spark   3
 Spark   6
 ```
 
-An Arrow table is a list of batches, and a batch may be empty. Filters produce
-empty batches all the time. Spark reads the batches in turn and takes the first
-empty one for the end of the table. Everything after it is gone, without an
-error.
+These are the integers 1, 2, 3 and 1, 2, 3. An Arrow table is a list of batches,
+and a batch may be empty. Filters produce empty batches all the time. Spark
+reads the batches in turn and takes the first empty one for the end of the
+table. Everything after it is gone.
 
 **Bug**, [SPARK-62956](https://issues.apache.org/jira/browse/SPARK-62956), open.
 Until it is fixed, call `combine_chunks()` before you hand a table to Spark.
 
-## Ibis
+### 2 = 1.5
 
-[Ibis](https://ibis-project.org) lets you write a query once and run it on many
-engines. Its job is to hide everything above, and it hides a lot. These two got
-through.
+*Files, batches, exports: the trouble is at the border. Two exact numbers inside
+one engine are either equal or not.*
 
-### One expression, two backends
-
-<!-- examples/two_backends.py -->
+<!-- examples/two_is_one_and_a_half.py -->
 ```python
-import ibis
+import polars as pl
+from wtf import duckdb, polars, spark
 
-t = ibis.memtable({"s": ["aXbXc", "héllo", None]})
-expr = t.aggregate(
-    replaced=t.s.replace("X", "-").min(),
-    longest=t.s.length().max(),
-    distinct=t.s.nunique(),
-)
-print("DuckDB ", ibis.duckdb.connect().to_pyarrow(expr).to_pylist())
-print("Polars ", ibis.polars.connect().to_pyarrow(expr).to_pylist())
+two, less = "CAST(2 AS DECIMAL(38, 0))", "CAST(1.5 AS DECIMAL(38, 10))"
+spark(f"SELECT {two} = {less}, {two} > {less}")
+duckdb(f"SELECT {two} = {less}, {two} > {less}")
+
+df = pl.select(two=pl.lit(2).cast(pl.Decimal(38, 0)), less=pl.lit("1.5").cast(pl.Decimal(38, 10)))
+polars(lambda: df.select(eq=pl.col("two") == pl.col("less"), gt=pl.col("two") > pl.col("less")))
 ```
 
 ```text
-DuckDB  [{'replaced': 'a-b-c', 'longest': 5, 'distinct': 2}]
-Polars  [{'replaced': 'a-bXc', 'longest': 6, 'distinct': 3}]
+Spark   true | false
+DuckDB  false | true
+Polars  false | true
 ```
 
-The same expression, three differences:
+To compare two decimals, an engine first gives them the same type. A
+`DECIMAL(38, 0)` and a `DECIMAL(38, 10)` would need 48 digits to keep
+everything, and all three engines stop at 38. Spark keeps the digits before the
+point and gives up those after it. So 1.5 is rounded to 2, and then 2 equals 2.
+The same happens to `<`, `IN` and join keys, so a join can match 2 with 1.5.
 
-- `replace` replaces every `X` on DuckDB and only the first on Polars. In
-  Polars, `str.replace` means the first match, and the name for all of them is
-  `str.replace_all`. SQL has only the one function, and it replaces them all.
-- `length` of `héllo` is 5 characters on DuckDB and 6 bytes on Polars.
-- `nunique` skips NULL on DuckDB, as SQL does, and counts it on Polars, as
-  Polars does.
+DuckDB keeps the digits after the point, and raises an error if the number then
+has no room. Polars compares the exact values.
 
-**Bug**, three times. `nunique` has an open fix in
-[ibis#12038](https://github.com/ibis-project/ibis/pull/12038), and `length` is
-discussed in [ibis#10029](https://github.com/ibis-project/ibis/issues/10029). We
-found no report for `replace`.
+You need decimals declared with nearly 38 digits. That sounds exotic, but it is
+what people declare when they don't want to think about the size.
 
-### Now is not now
+**Bug**, [SPARK-62676](https://issues.apache.org/jira/browse/SPARK-62676), fixed
+for Spark 4.4.0, which isn't out yet.
 
-<!-- examples/now_and_now.py -->
+## Level 5: Completely bonkers
+
+So a query can be wrong. At least it is wrong in the same way each time: the
+answer depends on the question and the data. On this level, it depends on
+something else, and with every example that something is further away.
+
+### It depends on how you write minus
+
+*`-x` and `0 - x` are the same thing.*
+
+<!-- examples/minus_x.py -->
 ```python
-import ibis
+from wtf import duckdb, spark
 
-t = ibis.memtable({"x": [1]})
-expr = t.select(same=ibis.now() == ibis.now())
-print("DuckDB ", ibis.duckdb.connect().to_pyarrow(expr).to_pylist())
-print("Polars ", ibis.polars.connect().to_pyarrow(expr).to_pylist())
+x = "CAST('12345678901234567890123456789012345678' AS DECIMAL(38, 0))"
+spark(f"SELECT -{x}")
+spark(f"SELECT 0 - {x}")
+duckdb(f"SELECT -{x}")
 ```
 
 ```text
-DuckDB  [{'same': True}]
-Polars  [{'same': False}]
+Spark   -12345678901234567890123456789012350000
+Spark   -12345678901234567890123456789012345678
+DuckDB  -12345678901234567890123456789012345678
 ```
 
-In SQL, `CURRENT_TIMESTAMP` is fixed for the whole statement, so now is now.
-Ibis's Polars backend asks Python for the time whenever it meets `now()` in the
-expression, and between the two calls some microseconds pass.
+In Spark, one extra character gives you your last four digits back.
 
-**Bug**, philosophically the soundest one here. We found no report of it.
-Compute `now()` once and pass it in.
+A Spark decimal holds up to 38 digits. Under it is a Scala `BigDecimal`, whose
+arithmetic rounds to 34 digits unless told otherwise. Subtraction tells it
+otherwise. Negation didn't, so the digits after the 34th are rounded away.
 
-## Contributing
+**Bug**, [SPARK-45438](https://issues.apache.org/jira/browse/SPARK-45438), fixed
+for Spark 4.4.0. Numbers of up to 34 digits were never affected.
 
-Found another one? [CONTRIBUTING.md](CONTRIBUTING.md) says how to add it.
+### It depends on whether there is a second row
+
+*Then write it one way and stick to it. What 49 / 49 is can't depend on the rows
+around it.*
+
+<!-- examples/forty_nine.py -->
+```python
+import polars as pl
+from wtf import polars
+
+x = pl.col("x")
+df = pl.DataFrame({"x": [49.0, 98.0]})
+polars(lambda: df.select(x / 49, floor=x // 49, mod=x % 49))
+polars(lambda: df.head(1).select(x / 49, floor=x // 49, mod=x % 49))
+```
+
+```text
+Polars  0.9999999999999999 | 0.0 | 49.0
+        1.9999999999999998 | 1.0 | 49.0
+Polars  1.0 | 1.0 | 0.0
+```
+
+With two rows, 49 / 49 is almost 1, 49 // 49 is 0, and the remainder of 49
+divided by 49 is 49. Take the second row away, and arithmetic is restored.
+
+Dividing is slow and multiplying is fast. So when Polars divides a whole column
+by one number, it computes `1 / 49` once and multiplies by that. `1 / 49` isn't
+exact in binary, and 49 times the rounded value is a hair below 1. For `/`,
+nobody minds an error in the sixteenth digit. `//` rounds the hair down to 0.
+With a single row there is nothing to speed up, so Polars really divides.
+
+**Design choice.** Reported as
+[polars#30594](https://github.com/pola-rs/polars/issues/30594) and closed as
+intended: Polars promises no exact floating-point results. On integer
+columns, `//` and `%` are exact.
+
+### It depends on what else you select
+
+*Other rows share a column, so perhaps they share a fate. Other columns are
+independent.*
+
+<!-- examples/shared_cast.py -->
+```python
+import polars as pl
+from wtf import polars
+
+def digits_plus(n):
+    x = pl.col("x")
+    return pl.when(x == "1").then(x.cast(pl.Int64) + n)
+
+df = pl.LazyFrame({"x": ["1", "a"]})
+polars(lambda: df.select(a=digits_plus(1)))
+polars(lambda: df.select(b=digits_plus(2)))
+polars(lambda: df.select(a=digits_plus(1), b=digits_plus(2)))
+```
+
+```text
+Polars  2, NULL
+Polars  3, NULL
+Polars  raises InvalidOperationError: conversion from `str` to `i64` failed in column 'x' for 1 out of 1 values: ["a"]
+```
+
+Each of these two casts only the rows that hold a digit, and each works alone.
+Ask for both in one query, and the cast fails on `'a'`, the row that both of
+them skip.
+
+Polars notices that both columns contain the same cast and computes it only
+once, before the `when`. Out there, nothing protects it from `'a'`.
+
+**Bug**, [polars#30746](https://github.com/pola-rs/polars/issues/30746), open.
+`cast(pl.Int64, strict=False)` gives NULL instead of an error and works in
+both places.
+
+### It depends on a row in another table
+
+*At least a filter on this table looks at this table.*
+
+<!-- examples/copied_filter.py -->
+```python
+from wtf import duckdb, spark
+
+t = "(VALUES (1L), (2L)) t(i)"
+u = "(VALUES (1L), (9223372036854775807L)) u(k)"
+spark(f"SELECT i FROM {t} JOIN {u} ON i = k")
+spark(f"SELECT i FROM {t} JOIN {u} ON i = k WHERE i + i > 1")
+duckdb(f"SELECT i FROM {t} JOIN {u} ON i = k WHERE i + i > 1".replace("L)", "::BIGINT)"))
+```
+
+```text
+Spark   1
+Spark   raises [ARITHMETIC_OVERFLOW] overflow
+DuckDB  1
+```
+
+`i` is 1 or 2. We keep the rows where `i + i > 1`, and Spark fails with an
+overflow. Neither 1 + 1 nor 2 + 2 is that large.
+
+Spark reasons that `i = k`, so whatever holds for `i` must hold for `k`. It
+copies the filter to the other table, to drop rows before the join: `k + k > 1`.
+That is clever, and normally a win. But `k` also contains the largest 64-bit
+integer, on a row that the join would have dropped. The query fails on a sum
+nobody wrote, over a row nobody asked for.
+
+**Bug**, [SPARK-60985](https://issues.apache.org/jira/browse/SPARK-60985), fixed
+for Spark 4.4.0, which doesn't copy filters that can fail. Until then,
+`spark.sql.constraintPropagation.enabled = false` turns the copying off.
+
+### It depends on a row that doesn't exist
+
+*So a row in the other table can hurt you. Then a table without rows is
+harmless.*
+
+<!-- examples/empty_join.py -->
+```python
+from wtf import duckdb
+
+setup = """
+    CREATE TABLE a AS FROM (VALUES (1, 0), (2, 5)) t(k, x);
+    CREATE TABLE b (k INTEGER);
+"""
+query = "SELECT count(*) FROM a JOIN b USING (k) WHERE 10 // x > 1"
+duckdb(setup + query)
+duckdb(setup + "INSERT INTO b VALUES (2);" + query)
+```
+
+```text
+DuckDB  raises Invalid Input Error: Division by zero in expression (10 // x)
+DuckDB  1
+```
+
+Table `b` is empty, so the join is empty, and there is nothing to filter. The
+query divides by zero. Add a row to `b`, and it works.
+
+DuckDB moves the filter below the join, into the scan of `a`, where it meets the
+row with `x = 0`. When `b` has rows, DuckDB notices which keys it contains and
+skips the other rows of `a` early, so the zero is gone before the division. When
+`b` is empty, that step doesn't happen. The query breaks because there is
+nothing to do.
+
+**Bug**, reported as [duckdb#29616](https://github.com/duckdb/duckdb/issues/29616)
+and open. `nullif(x, 0)` makes the division safe wherever it runs.
+
+### It depends on your computer
+
+*The same query on the same data, on the same version of the same engine.*
+
+<!-- examples/threads.py -->
+```python
+import os
+import subprocess
+import sys
+
+query = """
+import polars as pl
+df = pl.LazyFrame({"x": [0.1] * 1000})
+print(df.select(pl.corr("x", "x")).collect().item())
+"""
+for threads in ("1", "2", "3", "4"):
+    env = os.environ | {"POLARS_MAX_THREADS": threads}
+    result = subprocess.check_output([sys.executable, "-c", query], env=env, text=True)
+    print(threads, "threads:", result.strip())
+```
+
+```text
+1 threads: nan
+2 threads: 1.0
+3 threads: 1.0
+4 threads: nan
+```
+
+No strange values, no other table, no second column. There is nothing left to
+blame.
+
+This is the number 0.1, a thousand times, and the question is how the column
+correlates with itself. With one thread, that is undefined. With two or three,
+it is perfect. With four, it is undefined again. By default, Polars uses one
+thread per core, so the answer depends on which laptop you bought. "Works on my
+machine" has never been so precise.
+
+Remember 0.1 + 0.2? This is where it leads. A constant column has a variance of
+0, its correlation is 0 / 0, and NaN is the right answer. But each thread
+averages its own share of the rows, and the average of many 0.1s is only almost
+0.1. How far off it is depends on how many there are, so on how the rows were
+divided. Sometimes nothing is left of the errors and the variance is 0.
+Sometimes a tiny speck remains, and then the column does vary, by nothing but
+noise. Its correlation with itself is the noise divided by the noise: exactly 1.
+
+**Bug**, of the most understandable kind.
+[One cause](https://github.com/pola-rs/polars/pull/29319) was fixed in September
+2026. We found no report of this one. Which thread counts give which answer may
+differ on another processor.
+
+## What you can still rely on
+
+More than it looks like after five levels.
+
+Nearly every example here needs an ingredient: a NaN, a NULL, two types that
+almost match, a number at the edge of its type, or an expression that can fail
+on a row you thought was out of the way. Without one of them, joins join, sums
+of integers add up, and the three engines give the same answer. That is why the
+exceptions are worth collecting.
+
+So look for the ingredients:
+
+- **Compare like with like.** Give both sides the same type, unit and scale
+  yourself, before the engine does it for you.
+- **Deal with NaN and NULL at the door**, when the data comes in. Later, every
+  function has its own opinion.
+- **Say what you mean.** `NULLS LAST`, `power(2, 3)`, `date_trunc`, `isodow`.
+  Every default is somebody's convention.
+- **Make an expression safe by itself**, with `nullif`, `try_divide` or
+  `strict=False`. A filter next to it is no protection, because the optimizer
+  may move either of them.
+- **Never compare doubles for equality**, and never ask whether a computed one
+  is exactly 0.
+
+And the engines aren't this way out of carelessness. They inherited standards
+that contradict each other: SQL, IEEE 754, PostgreSQL, Java and Python can't
+all be right about NaN, or about `^`. They are fast because they skip, share,
+reorder and split work, and each of those shortcuts is correct until it meets a
+value that nobody expected. And they have users, whose nightly jobs depend on
+yesterday's answer, including the wrong ones.
+
+Five of the bugs on this page are already fixed for coming releases. That is
+the other thing you can rely on: these projects read their bug reports. If you
+find something, [tell them first](CONTRIBUTING.md), and then us.
+
+## Run it yourself
+
+You need [uv](https://docs.astral.sh/uv/) and Java 17 or 21. This runs every
+example and compares the output with this page:
+
+```bash
+uv run --python 3.13 --with-requirements requirements.txt run.py
+```
+
+Without uv, `pip install -r requirements.txt` and `python run.py` do the same.
+`python run.py sunday` runs one example.
+
+There are nine more in the [outtakes](OUTTAKES.md): good ones that didn't fit
+the story. To add your own, see [CONTRIBUTING.md](CONTRIBUTING.md).
+
+The idea comes from [wtfjs](https://github.com/denysdovhan/wtfjs) and
+[wtfpython](https://github.com/satwikkansal/wtfpython).
+
+Everything here is in the public domain, under the [Unlicense](LICENSE).

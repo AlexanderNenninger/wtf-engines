@@ -1,10 +1,10 @@
-"""Run every example and compare what it prints with README.md.
+"""Run every example and compare what it prints with the two pages.
 
     python run.py                 check everything
     python run.py median sunday   print some, and check them
-    python run.py --write         put the code and the real output into README.md
+    python run.py --write         put the code and the real output into the pages
 
-Each example is a file in examples/. README.md shows it after a line
+Each example is a file in examples/. README.md or OUTTAKES.md shows it after a line
 `<!-- examples/NAME.py -->`, as a python block and then a text block.
 """
 
@@ -18,7 +18,7 @@ import runpy
 import sys
 
 ROOT = pathlib.Path(__file__).parent
-README = ROOT / "README.md"
+PAGES = [ROOT / "README.md", ROOT / "OUTTAKES.md"]
 BLOCK = re.compile(
     r"<!-- examples/(?P<name>\w+)\.py -->\n"
     r"```python\n(?P<code>.*?)```\n\n```text\n(?P<output>.*?)```\n",
@@ -53,13 +53,14 @@ def main():
     chosen = [argument for argument in sys.argv[1:] if argument != "--write"]
     check_versions()
 
-    readme = README.read_text()
-    shown = [match["name"] for match in BLOCK.finditer(readme)]
+    pages = {path: path.read_text() for path in PAGES}
+    everything = "\n".join(pages.values())
+    shown = [match["name"] for match in BLOCK.finditer(everything)]
     files = {path.stem for path in (ROOT / "examples").glob("*.py")}
-    failed = [f"{name}: not in README.md" for name in sorted(files - set(shown))]
-    failed += [f"{name}: in README.md {shown.count(name)} times" for name in files if shown.count(name) > 1]
-    marked = re.findall(r"<!-- examples/(\w+)\.py -->", readme)
-    failed += [f"{name}: README.md has no python and text block" for name in marked if name not in shown]
+    failed = [f"{name}: on neither page" for name in sorted(files - set(shown))]
+    failed += [f"{name}: shown {shown.count(name)} times" for name in files if shown.count(name) > 1]
+    marked = re.findall(r"<!-- examples/(\w+)\.py -->", everything)
+    failed += [f"{name}: no python and text block after its marker" for name in marked if name not in shown]
     failed += [f"{name}: no such example" for name in chosen if name not in shown]
 
     def visit(match):
@@ -75,17 +76,18 @@ def main():
             print(f"\n{output}")
         print(f"{'ok' if same else 'FAILED':<7}{name}")
         if not same:
-            failed.append(f"{name}: README.md differs from the example")
+            failed.append(f"{name}: the page differs from the example")
             before, after = (match["code"] + match["output"]).splitlines(), (code + output).splitlines()
-            print("\n".join(difflib.unified_diff(before, after, "README.md", "real", lineterm="")))
+            print("\n".join(difflib.unified_diff(before, after, "page", "real", lineterm="")))
         return match[0]
 
-    updated = BLOCK.sub(visit, readme)
-    if write:
-        README.write_text(updated)
+    for path, page in pages.items():
+        updated = BLOCK.sub(visit, page)
+        if write:
+            path.write_text(updated)
     if failed:
         sys.exit("\n".join(["", *failed]))
-    print("all good" if not write else "README.md updated")
+    print("all good" if not write else "pages updated")
 
 
 if __name__ == "__main__":
