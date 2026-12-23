@@ -1,7 +1,7 @@
 # Outtakes
 
-Nine examples that didn't fit [the story](README.md), in no particular order. The
-same rules apply: `run.py` checks every output on this page, too.
+Twelve examples that didn't fit [the story](README.md), in no particular order.
+The same rules apply: `run.py` checks every output on this page, too.
 
 ### Minus seven divided by two
 
@@ -234,6 +234,101 @@ reverse what a reader sees as one character, so there is nothing to reverse.
 
 **Design choice** for the emoji. DuckDB's case mapping is discussed in
 [duckdb#30208](https://github.com/duckdb/duckdb/issues/30208).
+
+### The first element is the second
+
+<!-- examples/first_element.py -->
+```python
+import polars as pl
+from wtf import duckdb, polars, spark
+
+duckdb("SELECT ['a', 'b', 'c'][1], ['a', 'b', 'c'][0], ['a', 'b', 'c'][-1]")
+spark("SELECT array('a', 'b', 'c')[1], element_at(array('a', 'b', 'c'), 1)")
+spark("SELECT array('a', 'b', 'c')[-1]")
+abc = pl.DataFrame({"x": [["a", "b", "c"]]})
+polars(lambda: abc.select(pl.col("x").list.get(1), last=pl.col("x").list.get(-1)))
+```
+
+```text
+DuckDB  'a' | NULL | 'c'
+Spark   'b' | 'a'
+Spark   raises [INVALID_ARRAY_INDEX] The index -1 is out of bounds
+Polars  'b' | 'c'
+```
+
+`[1]` is the first element in DuckDB and the second in Spark and Polars. DuckDB
+counts from 1, like PostgreSQL, and the others from 0, like Java and Python.
+Spark's `element_at` counts from 1 again.
+
+From the other end, -1 is the last element in DuckDB and Polars and an error in
+Spark's brackets. Element 0 doesn't exist in DuckDB, which gives you a NULL and
+no hint.
+
+**Documented** in all three.
+
+### Equal to the same date, but not to each other
+
+<!-- examples/three_dates.py -->
+```python
+from datetime import date
+
+import polars as pl
+from wtf import duckdb, polars, spark
+
+query = """
+    SELECT DATE '2026-12-01' = '2026-12-1',
+           DATE '2026-12-01' = '2026-12-01',
+           '2026-12-1' = '2026-12-01'
+"""
+duckdb(query)
+spark(query)
+polars(lambda: pl.LazyFrame({"d": [date(2026, 12, 1)]}).select(pl.col("d") == "2026-12-01"))
+```
+
+```text
+DuckDB  true | true | false
+Spark   true | true | false
+Polars  raises InvalidOperationError: cannot compare 'date/datetime/time' to a string value (create native python { 'date', 'datetime'…
+```
+
+The first two columns say that both texts equal the same date. The third says
+that they don't equal each other.
+
+Next to a date, a text is read as a date, and `2026-12-1` is a fine way to write
+one. Next to another text, it is only text. So `day > '2026-9-1'` works on a
+column of dates and finds nothing in 2026 on a column of text, where `09`, `10`
+and `12` all come before `9`. Polars doesn't compare dates with text.
+
+**Documented** as implicit casts, in
+[DuckDB](https://duckdb.org/docs/2.0/sql/data_types/typecasting) and
+[Spark](https://spark.apache.org/docs/4.3.0/sql-ref-ansi-compliance.html).
+
+### 'null' is not NULL
+
+<!-- examples/json_null.py -->
+```python
+from wtf import duckdb, spark
+
+spark("""
+    SELECT get_json_object('{"a": null}', '$.a') IS NULL,
+           get_json_object('[null]', '$[0]') IS NULL,
+           get_json_object('[null]', '$[0]')
+""")
+duckdb("""SELECT ('{"a": null}'::JSON ->> '$.a') IS NULL, ('[null]'::JSON ->> '$[0]') IS NULL""")
+```
+
+```text
+Spark   true | false | 'null'
+DuckDB  true | true
+```
+
+A JSON null in a field is NULL in Spark. A JSON null in a list is a text of four
+letters.
+
+The code that looks up a field checks for null. The code that looks up a
+position in a list doesn't, and copies the word.
+
+**Bug**, [SPARK-60785](https://issues.apache.org/jira/browse/SPARK-60785), open.
 
 ## Ibis
 

@@ -66,6 +66,39 @@ three engines agree on everything here. Enjoy it.
 
 **Documented**, in every programming language since the 1980s.
 
+### 10 comes before 9
+
+*You know that text sorts like text.*
+
+<!-- examples/ten_and_nine.py -->
+```python
+import polars as pl
+from wtf import duckdb, polars, spark
+
+duckdb("SELECT '10' < '9', '10' < 9")
+spark("SELECT '10' < '9', '10' < 9")
+ten = pl.LazyFrame({"x": ["10"]})
+polars(lambda: ten.select(pl.col("x") < "9"))
+polars(lambda: ten.select(pl.col("x") < 9))
+```
+
+```text
+DuckDB  true | false
+Spark   true | false
+Polars  true
+Polars  raises ComputeError: cannot compare string with numeric type (i32)
+```
+
+Compared as text, `'10'` comes before `'9'`, because 1 comes before 9. Compared
+with a number, the text is turned into a number first, and the order of the
+universe is restored.
+
+DuckDB and Spark both do that without being asked. Polars refuses to compare the
+two, which spoils the joke and saves the afternoon.
+
+**Documented** as [implicit casts](https://duckdb.org/docs/2.0/sql/data_types/typecasting).
+If your numbers arrive as text, cast them once, at the door.
+
 ### NULL is not NULL
 
 *You know that NULL isn't a value.*
@@ -86,8 +119,8 @@ Spark   NULL
 Polars  NULL
 ```
 
-It means "unknown". Are two unknowns equal? Unknown. Everybody agrees again,
-even Polars, which isn't a SQL database and didn't have to.
+It means "unknown". Are two unknowns equal? Unknown. Everybody agrees, even
+Polars, which isn't a SQL database and didn't have to.
 
 **Documented**, and the reason for `IS NULL`.
 
@@ -129,7 +162,8 @@ level 1.
 
 ## Level 2: Hm
 
-From here on, the engines disagree with each other. Nobody is wrong.
+From here on, the engines give different answers to the same question. Nobody is
+wrong.
 
 ### 1 / 0
 
@@ -275,10 +309,53 @@ Sundays on the other.
 **Documented** everywhere. Every one of these conventions is older than the
 engines.
 
+### The Moon landing is still to come
+
+*So the days of the week are a convention. The years have been numbered for a
+while.*
+
+<!-- examples/moon_landing.py -->
+```python
+import polars as pl
+from wtf import duckdb, polars, spark
+
+for day in ("20/07/69", "01/01/70"):
+    print(day)
+    duckdb(f"SELECT strptime('{day}', '%d/%m/%y')::DATE")
+    spark(f"SELECT to_date('{day}', 'dd/MM/yy')")
+    polars(lambda: pl.select(pl.lit(day).str.to_date("%d/%m/%y")))
+```
+
+```text
+20/07/69
+DuckDB  1969-07-20
+Spark   2069-07-20
+Polars  2069-07-20
+01/01/70
+DuckDB  1970-01-01
+Spark   2070-01-01
+Polars  1970-01-01
+```
+
+Three engines, three calendars. A year written with two digits needs a century,
+and somebody has to guess it.
+
+- DuckDB reads 69 to 99 as the 1900s, like C and Python.
+- Polars draws the line one year later, at 70.
+- Spark draws no line. All its two-digit years are in the 2000s, so the Unix
+  epoch begins in 2070.
+
+Neil Armstrong walks in the past on one engine out of three.
+
+**Documented** in [DuckDB](https://duckdb.org/docs/2.0/sql/functions/dateformat)
+and [Spark](https://spark.apache.org/docs/4.3.0/sql-ref-datetime-pattern.html).
+For Polars, the line is
+[in the source](https://github.com/pola-rs/polars/blob/py-2.2.0/crates/polars-core/src/chunked_array/temporal/string/strptime.rs#L167-L181).
+Birthdays are where it hurts.
+
 ### Two to the power of three is one
 
-*Functions can have the same name and mean different things. Operators are
-mathematics.*
+*Calendars are history, and history is messy. Operators are mathematics.*
 
 <!-- examples/caret.py -->
 ```python
@@ -307,10 +384,60 @@ would say -4. So does Spark, by accident: that is what -2 XOR 2 happens to be.
 and [Spark](https://spark.apache.org/docs/4.3.0/api/sql/index.html). Write
 `power(2, 3)` or `.pow(3)` and everyone agrees.
 
+### A full stop is everything
+
+*Operators are symbols, and symbols need a legend. Text in quotes means what it
+says.*
+
+<!-- examples/full_stop.py -->
+```python
+import polars as pl
+from wtf import duckdb, polars, spark
+
+duckdb("SELECT string_split('4.3.0', '.')")
+spark("SELECT split('4.3.0', '.')")
+polars(lambda: pl.select(pl.lit("4.3.0").str.split(".")))
+
+print("Is ٣ a digit? Is 'yes', newline, just 'yes'?")
+duckdb(r"SELECT regexp_matches('٣', '^\d$'), regexp_matches(E'yes\n', '^yes$')")
+spark(r"SELECT '٣' RLIKE r'^\d$', 'yes\n' RLIKE '^yes$'")
+s = pl.DataFrame({"digit": ["٣"], "yes": ["yes\n"]})
+polars(lambda: s.select(pl.col("digit").str.contains(r"^\d$"), pl.col("yes").str.contains("^yes$")))
+```
+
+```text
+DuckDB  ['4', '3', '0']
+Spark   ['', '', '', '', '', '']
+Polars  ['4', '3', '0']
+Is ٣ a digit? Is 'yes', newline, just 'yes'?
+DuckDB  false | false
+Spark   false | true
+Polars  true | false
+```
+
+Ask Spark for the parts of its own version number, and you get six empty
+strings. The second argument of its `split` is a regular expression, as in Java,
+and in a regular expression a full stop matches any character. So every
+character is a separator, and what remains is the nothing between them.
+
+Everybody agrees that the pattern in the second half is a regular expression.
+They don't agree which kind:
+
+- `\d` is one of the digits 0 to 9 in DuckDB and Spark. In Polars it is any
+  digit in Unicode, such as the Arabic ٣, which is a 3.
+- `$` is the end of the text in DuckDB and Polars. In Spark it also matches
+  before a final line break, as in Java, Perl and Python.
+
+**Documented**, in the manuals of the three regex libraries:
+[RE2](https://github.com/google/re2/wiki/Syntax),
+[Java](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/regex/Pattern.html)
+and [Rust](https://docs.rs/regex/latest/regex/). In Spark, split on `'[.]'`, and
+write `[0-9]` when you mean 0 to 9.
+
 ### Nobody agrees on how to round 2.675
 
-*Then take one function with one name and one meaning, on numbers from a price
-list.*
+*Text is hard, granted. Then take one function with one meaning, on numbers from
+a price list.*
 
 <!-- examples/rounding.py -->
 ```python
@@ -456,9 +583,94 @@ and the NaN is back.
 **Bug**, reported as [duckdb#28329](https://github.com/duckdb/duckdb/issues/28329)
 and open. It matters for `GROUP BY`, where groups of one row are common.
 
+### NULL equals NULL if you put it in a box
+
+*NaN is cursed. NULL is at least predictable: it equals nothing, not even
+itself.*
+
+<!-- examples/null_in_a_box.py -->
+```python
+import polars as pl
+from wtf import duckdb, polars, spark
+
+duckdb("SELECT NULL = NULL, [NULL] = [NULL]")
+spark("SELECT NULL = NULL, array(NULL) = array(NULL)")
+df = pl.DataFrame({"x": [None], "box": [[None]]})
+polars(lambda: df.select(pl.col("x") == pl.col("x"), pl.col("box") == pl.col("box")))
+
+a = "(VALUES (1, NULL::INT)) a(x, y)"
+b = "(VALUES (1, NULL::INT)) b(x, y)"
+for run in (duckdb, spark):
+    run(f"SELECT count(*) FROM {a} JOIN {b} ON a.x = b.x AND a.y = b.y")
+    run(f"SELECT count(*) FROM {a} JOIN {b} ON (a.x, a.y) = (b.x, b.y)")
+```
+
+```text
+DuckDB  NULL | true
+Spark   NULL | true
+Polars  NULL | true
+DuckDB  0
+DuckDB  1
+Spark   0
+Spark   1
+```
+
+On level 1, NULL = NULL was NULL. Put both of them into a list, and it is true,
+in all three engines.
+
+It is the NaN argument again. You can't sort or group a column of lists if two
+of them may be neither equal nor different, so inside a list or a struct, NULL
+is an ordinary value that equals itself.
+
+The second half is where this gets into real queries. Both joins compare the
+same two columns of the same two rows. With `AND`, the NULLs don't match. With
+brackets around the columns, each side is a struct, and the row appears.
+
+**Documented** in [DuckDB](https://duckdb.org/docs/2.0/sql/data_types/struct),
+and a **design choice** that all three engines share. PostgreSQL makes the other
+one: [there](https://www.postgresql.org/docs/18/functions-comparisons.html#ROW-WISE-COMPARISON),
+the comparison of two such pairs is NULL.
+
+### 2026-12-20 is not a date
+
+*Brackets have rules of their own, then. A cast is simpler: either the text is a
+date, or it isn't.*
+
+<!-- examples/not_a_date.py -->
+```python
+import polars as pl
+from wtf import duckdb, polars, spark
+
+spark("SELECT CAST('2026-12-20 is not a date' AS DATE)")
+spark("SELECT CAST('2026-12-20 25:61' AS DATE), CAST('2026' AS DATE)")
+spark("SELECT CAST('2026-12-20 25:61' AS TIMESTAMP)")
+duckdb("SELECT CAST('2026-12-20 is not a date' AS DATE)")
+polars(lambda: pl.select(pl.lit("2026-12-20 is not a date").str.to_date("%Y-%m-%d")))
+```
+
+```text
+Spark   2026-12-20
+Spark   2026-12-20 | 2026-01-01
+Spark   raises [CAST_INVALID_INPUT] The value '2026-12-20 25:61' of the type "STRING" cannot be cast to "TIMESTAMP" because it is malf…
+DuckDB  raises Conversion Error: invalid date field format: "2026-12-20 is not a date", expected format is (YYYY-MM-DD)
+Polars  raises InvalidOperationError: conversion from `str` to `date` failed in column 'literal' for 1 out of 1 values: ["2026-12-20 i…
+```
+
+In Spark, it is a date even when it says that it isn't.
+
+Spark's cast to `DATE` reads up to the day. If a space or a `T` follows, it
+stops there, because the rest is usually a time of day and a date has no use for
+one. It doesn't look whether the rest *is* a time of day. That is why 25:61 is
+fine as a `DATE` and an error as a `TIMESTAMP`. A year on its own is accepted
+too, and becomes the first of January.
+
+**Design choice**, and an old one. The allowed formats are listed
+[in the source](https://github.com/apache/spark/blob/v4.3.0/sql/api/src/main/scala/org/apache/spark/sql/catalyst/util/SparkDateTimeUtils.scala#L570-L576).
+`to_date(x, 'yyyy-MM-dd')` is stricter.
+
 ### Casting a timestamp takes you to next year
 
-*Fine, NaN is cursed. Let's use ordinary values, such as a timestamp.*
+*Garbage in, date out. Let's start from a proper value, such as a timestamp.*
 
 <!-- examples/new_year.py -->
 ```python
@@ -529,9 +741,53 @@ an overflow.
 [polars#22435](https://github.com/pola-rs/polars/issues/22435). It is easy to
 meet, because not every tool that writes your files uses the same unit.
 
+### Adding nothing turns the table upside down
+
+*Enough about types. These are the integers 1, 2 and 3, and adding 0 to an
+integer changes nothing.*
+
+<!-- examples/plus_nothing.py -->
+```python
+from wtf import duckdb, spark
+
+t = "(VALUES (1), (2), (3)) t(x)"
+for run in (duckdb, spark):
+    run(f"SELECT -x AS x FROM {t} ORDER BY x")
+    run(f"SELECT -x AS x FROM {t} ORDER BY x + 0")
+
+duckdb(f"SELECT x % 2 AS x, count(*) FROM {t} GROUP BY x ORDER BY x")
+```
+
+```text
+DuckDB  -3, -2, -1
+DuckDB  -1, -2, -3
+Spark   -3, -2, -1
+Spark   -3, -2, -1
+DuckDB  0 | 1
+        1 | 1
+        1 | 1
+```
+
+There are two columns called `x`: the one in the table, and the one we compute
+from it. `ORDER BY x` means the computed one. In DuckDB, `ORDER BY x + 0` means
+the one in the table, and the two happen to run in opposite directions. Spark
+uses the computed one both times.
+
+`GROUP BY x` prefers the table again. The last query groups by 1, 2 and 3 and
+then shows you `x % 2`, so there are two groups called 1.
+
+DuckDB has this from PostgreSQL, whose
+[manual](https://www.postgresql.org/docs/18/sql-select.html#SQL-ORDERBY) admits
+that `ORDER BY` and `GROUP BY` make opposite choices, and blames the SQL
+standard.
+
+**Design choice.** Give a computed column a name of its own, and there is
+nothing to choose.
+
 ### The median isn't in the middle
 
-*Use exact decimals, then, all of one type, and nothing to convert.*
+*No second name, then, and nothing to convert: two exact decimals and their
+median.*
 
 <!-- examples/median.py -->
 ```python
@@ -635,10 +891,46 @@ The year should be 549605. DuckDB raises when it runs out of dates.
 Polars after 2.2.0 ([polars#31129](https://github.com/pola-rs/polars/pull/31129)).
 Neither release is out yet.
 
+### The UPDATE that doesn't
+
+*Very funny, but nobody has 200 million days. A month is enough for most of us.*
+
+<!-- examples/no_update.py -->
+```python
+from wtf import duckdb
+
+duckdb("SELECT INTERVAL 1 MONTH = INTERVAL 30 DAYS")
+duckdb("SELECT DATE '2026-02-01' + INTERVAL 1 MONTH, DATE '2026-02-01' + INTERVAL 30 DAYS")
+
+setup = "CREATE TABLE t AS SELECT INTERVAL 1 MONTH AS i;"
+duckdb(setup + "UPDATE t SET i = INTERVAL 31 DAYS; SELECT i::VARCHAR FROM t")
+duckdb(setup + "UPDATE t SET i = INTERVAL 30 DAYS; SELECT i::VARCHAR FROM t")
+```
+
+```text
+DuckDB  true
+DuckDB  2026-03-01 00:00:00 | 2026-03-03 00:00:00
+DuckDB  '31 days'
+DuckDB  '1 month'
+```
+
+Is a month equal to 30 days? DuckDB says yes. It has to put intervals in some
+order, so for comparisons a month counts as 30 days. When you add one to a date,
+a month is a month, and February makes the difference visible.
+
+So the two are equal, but not the same. Now change one into the other. The
+update to 31 days works. The update to 30 days runs without an error and leaves
+the old value in the table. DuckDB skips a write if the new value equals the
+stored one, which saves work, and it asks the wrong `=`.
+
+**Documented**, as far as the
+[comparison](https://duckdb.org/docs/2.0/sql/data_types/interval) goes. The lost
+update is a **bug**, [duckdb#27457](https://github.com/duckdb/duckdb/issues/27457),
+open. The same happens to `0.0` and `-0.0`.
+
 ### The row that disappears in a file
 
-*Very funny, but nobody has 200 million days. With small numbers, a filter finds
-what is there.*
+*Writing is hard. Reading is safe: a filter finds what is there.*
 
 <!-- examples/parquet_nan.py -->
 ```python
@@ -719,10 +1011,131 @@ table. Everything after it is gone.
 **Bug**, [SPARK-62956](https://issues.apache.org/jira/browse/SPARK-62956), open.
 Until it is fixed, call `combine_chunks()` before you hand a table to Spark.
 
+### Ada changes her name
+
+*All six rows, please, and every value in its place. The place has a name on it,
+after all.*
+
+<!-- examples/ada_lovelace.py -->
+```python
+import polars as pl
+from wtf import duckdb, polars, spark
+
+ada = "named_struct('first', 'Ada', 'last', 'Lovelace')"
+grace = "named_struct('last', 'Hopper', 'first', 'Grace')"
+spark(f"SELECT CAST({ada} AS STRUCT<last: STRING, first: STRING>).first")
+spark(f"SELECT p.first FROM (SELECT {ada} AS p UNION ALL SELECT {grace}) ORDER BY 1")
+
+ada, grace = "{'first': 'Ada', 'last': 'Lovelace'}", "{'last': 'Hopper', 'first': 'Grace'}"
+duckdb(f"SELECT CAST({ada} AS STRUCT(last VARCHAR, first VARCHAR)).first")
+duckdb(f"SELECT p.first FROM (SELECT {ada} AS p UNION ALL SELECT {grace}) ORDER BY 1")
+
+name = pl.DataFrame({"p": [{"first": "Ada", "last": "Lovelace"}]})
+polars(lambda: name.select(pl.col("p").cast(pl.Struct({"last": pl.String, "first": pl.String}))))
+```
+
+```text
+Spark   'Lovelace'
+Spark   'Ada', 'Hopper'
+DuckDB  'Ada'
+DuckDB  'Ada', 'Grace'
+Polars  raises InvalidOperationError: cast from `struct[2]` to `struct[2]` failed in column 'p': structs field name mismatch: first vs…
+```
+
+What is Ada Lovelace's first name? We cast a struct to one with the same two
+fields in another order, and Spark answers Lovelace.
+
+Spark matches the fields of two structs by position and takes the names from the
+target. The same happens in a `UNION`, where Grace Hopper becomes Hopper Grace
+because her fields were written in the other order. Both are text, so nothing
+fails. DuckDB matches by name, and Polars refuses this cast.
+
+**Design choice**, and consistent: a `UNION` matches *columns* by position in
+DuckDB too, as the SQL standard says. But nobody looks inside a struct. We
+didn't find it in Spark's [rules for
+casts](https://spark.apache.org/docs/4.3.0/sql-ref-ansi-compliance.html).
+Rebuild the struct with `named_struct` if the order may differ.
+
+### The column that doesn't exist finds everything
+
+*A name can be ignored, then. A name that doesn't exist is still an error.*
+
+<!-- examples/no_such_column.py -->
+```python
+from wtf import duckdb, spark
+
+setup = """
+    CREATE TABLE orders AS FROM (VALUES (1), (2), (3)) t(id);
+    CREATE TABLE refunds AS SELECT 2 AS order_id;
+"""
+duckdb(setup + "SELECT id FROM refunds")
+duckdb(setup + "SELECT id FROM orders WHERE id IN (SELECT id FROM refunds)")
+duckdb(setup + "DELETE FROM orders WHERE id IN (SELECT id FROM refunds); SELECT count(*) FROM orders")
+
+orders, refunds = "VALUES (1), (2), (3) orders(id)", "VALUES (2) refunds(order_id)"
+spark(f"SELECT id FROM {orders} WHERE id IN (SELECT id FROM {refunds})")
+```
+
+```text
+DuckDB  raises Binder Error: Referenced column "id" not found in FROM clause!
+DuckDB  1, 2, 3
+DuckDB  0
+Spark   1, 2, 3
+```
+
+`refunds` has no column `id`. Ask for it, and DuckDB says so. Put the same
+`SELECT` into an `IN`, and every order has been refunded.
+
+A subquery can see the tables around it. DuckDB doesn't find `id` in `refunds`,
+looks one level up and finds it in `orders`. So the condition says "`id` is one
+of `id`", which is true for every row. As a `SELECT` that is a strange report.
+As a `DELETE` it is an empty table.
+
+**Documented**, and the same in Spark, PostgreSQL and every other SQL database.
+[Correlated subqueries](https://duckdb.org/docs/2.0/sql/expressions/subqueries)
+are built on it. Write `refunds.id`, with the table in front, and you get your
+error back.
+
+### A join that contradicts itself
+
+*That one was our own typo. If the condition is right, a join returns the rows
+that meet it.*
+
+<!-- examples/strasse.py -->
+```python
+from wtf import spark
+
+t = "(SELECT s COLLATE de_AI AS s FROM VALUES ('Straße'), ('Strasse') t(s))"
+spark(f"SELECT a.s, b.s, a.s = b.s FROM {t} a JOIN {t} b ON a.s = b.s ORDER BY ALL")
+spark(f"SELECT count(DISTINCT s) FROM {t}")
+```
+
+```text
+Spark   'Strasse' | 'Strasse' | true
+        'Strasse' | 'Straße' | false
+        'Straße' | 'Strasse' | false
+        'Straße' | 'Straße' | true
+Spark   2
+```
+
+Look at the third column. It is the join condition, evaluated on the rows that
+the join returned. For two of the four rows, it is false. Ask the same table for
+its distinct values, and there are two.
+
+`de_AI` is a collation, a set of rules for comparing text: German, and
+insensitive to accents. German writes ß as ss when it has to, and whether the
+two are equal is a fair question. Spark has two ways of finding out. `=`
+compares the two strings. A join computes a sort key for each string and
+compares the keys. For almost every text the two agree, and for ß they don't.
+
+It takes a collation, which you have to ask for, and an ß, which you don't.
+
+**Bug**, [SPARK-61622](https://issues.apache.org/jira/browse/SPARK-61622), open.
+The default collation compares bytes and isn't affected.
+
 ### 2 = 1.5
 
-*Files, batches, exports: the trouble is at the border. Two exact numbers inside
-one engine are either equal or not.*
+*Languages are full of exceptions. Two exact numbers are either equal or not.*
 
 <!-- examples/two_is_one_and_a_half.py -->
 ```python
@@ -793,6 +1206,52 @@ otherwise. Negation didn't, so the digits after the 34th are rounded away.
 **Bug**, [SPARK-45438](https://issues.apache.org/jira/browse/SPARK-45438), fixed
 for Spark 4.4.0. Numbers of up to 34 digits were never affected.
 
+### It depends on which condition you write first
+
+*One number, two spellings, very well. But "a and b" is the same as "b and a".*
+
+<!-- examples/guard.py -->
+```python
+import polars as pl
+from wtf import duckdb, polars, spark
+
+t = "(VALUES ('a'), ('1')) t(x)"
+for run in (spark, duckdb):
+    run(f"SELECT x FROM {t} WHERE x <> 'a' AND CAST(x AS INT) = 1")
+    run(f"SELECT x FROM {t} WHERE CAST(x AS INT) = 1 AND x <> 'a'")
+
+df = pl.DataFrame({"x": ["a", "1"]})
+both = (pl.col("x") != "a") & (pl.col("x").cast(pl.Int64) == 1)
+polars(lambda: df.filter(both))
+polars(lambda: df.lazy().filter(both))
+```
+
+```text
+Spark   '1'
+Spark   raises [CAST_INVALID_INPUT] The value 'a' of the type "STRING" cannot be cast to "INT" because it is malformed
+DuckDB  '1'
+DuckDB  '1'
+Polars  raises InvalidOperationError: conversion from `str` to `i64` failed in column 'x' for 1 out of 2 values: ["a"]
+Polars  '1'
+```
+
+Keep the rows that aren't `'a'`, and turn the rest into numbers. In Spark, that
+works. Swap the two conditions, and it fails on `'a'`.
+
+Spark evaluates `AND` from left to right and stops at the first false. So the
+first condition protects the second, but not the other way round. DuckDB ran
+both versions here.
+
+Polars has the same two conditions in the good order. A `DataFrame` evaluates
+both on all rows, and fails. A `LazyFrame` has an optimizer, which splits the
+filter and moves the cast behind the check, and works. This is the rare
+optimizer that saves you.
+
+**Design choice.** SQL leaves the
+[order of evaluation](https://www.postgresql.org/docs/18/sql-expressions.html#SYNTAX-EXPRESS-EVAL)
+to the engine. `try_cast(x AS INT)`, or `strict=False` in Polars, works in any
+order.
+
 ### It depends on whether there is a second row
 
 *Then write it one way and stick to it. What 49 / 49 is can't depend on the rows
@@ -828,6 +1287,51 @@ With a single row there is nothing to speed up, so Polars really divides.
 [polars#30594](https://github.com/pola-rs/polars/issues/30594) and closed as
 intended: Polars promises no exact floating-point results. On integer
 columns, `//` and `%` are exact.
+
+### It depends on how long the lists are
+
+*A neighbour can spoil the last digit. It can't replace your numbers with its
+own.*
+
+<!-- examples/neighbours.py -->
+```python
+import polars as pl
+from wtf import duckdb, polars
+
+add_k = pl.field("l").list.eval(pl.element() + pl.field("k"))
+query = pl.col("s").struct.with_fields(l=add_k).struct.field("l")
+
+df = pl.DataFrame({"s": [{"l": [1, 2], "k": 10}, {"l": [], "k": 20}]})
+polars(lambda: df.select(query))
+duckdb("SELECT list_transform(s.l, lambda x: x + s.k) FROM df", df=df)
+
+df3 = pl.DataFrame({"s": [{"l": [1, 2], "k": 10}, {"l": [3], "k": 20}]})
+polars(lambda: df3.select(query))
+polars(lambda: df3.lazy().select(query).collect(engine="streaming"))
+```
+
+```text
+Polars  [11, 22], []
+DuckDB  [11, 12], []
+Polars  raises ShapeError: cannot evaluate two Series of different lengths (3 and 2)
+Polars  [11, 12], [23]
+```
+
+Each row has a list `l` and a number `k`, and we add `k` to every element of the
+list. The first row is [1, 2] and 10. That makes [11, 12]. Polars says
+[11, 22]. The 2 got the 20 that belongs to the second row, whose own list is
+empty.
+
+Inside `list.eval`, Polars lays all the lists end to end, here 1 and 2. It
+should repeat each `k` for the elements of its own list. Instead it takes the
+column `k` as it is, 10 and 20, and adds the two side by side. If there are more
+or fewer elements than rows, the lengths differ and you get an error. If the
+numbers happen to be the same, you get an answer.
+
+The streaming engine gets it right.
+
+**Bug**, [polars#31644](https://github.com/pola-rs/polars/issues/31644), open.
+`pl.col("s").struct.field("k")` in place of `pl.field("k")` is safe.
 
 ### It depends on what else you select
 
@@ -866,9 +1370,51 @@ once, before the `when`. Out there, nothing protects it from `'a'`.
 `cast(pl.Int64, strict=False)` gives NULL instead of an error and works in
 both places.
 
+### It depends on how often Spark rolls the dice
+
+*Computing something only once was the mistake. Then compute it each time you
+need it.*
+
+<!-- examples/dice.py -->
+```python
+from wtf import duckdb, spark
+
+names = "0, 'zero of ' || id, 1, 'one of ' || id, 2, 'two of ' || id"
+roll = "CAST(floor(rand(42) * 3) AS INT)"  # 0, 1 or 2
+t = "range(0, 3000, 1, 1)"  # one partition, so that the seed gives the same numbers
+spark(f"SELECT min(roll), max(roll), count(roll) FROM (SELECT {roll} AS roll FROM {t})")
+spark(f"SELECT count(*), count(side) FROM (SELECT map({names})[{roll}] AS side FROM {t})")
+duckdb("""
+    SELECT count(*), count(side) FROM (
+        SELECT MAP {0: 'zero of ' || id, 1: 'one of ' || id, 2: 'two of ' || id}
+            [floor(random() * 3)::INT] AS side
+        FROM range(3000) t(id))
+""")
+```
+
+```text
+Spark   0 | 2 | 3000
+Spark   3000 | 2085
+DuckDB  3000 | 3000
+```
+
+A die with the sides 0, 1 and 2, and a map with a name for each of them. Every
+roll is between 0 and 2, and there are 3000 of them. Spark can't find the name
+for 915.
+
+Spark rewrites the lookup as a `CASE`: if the roll is 0, then this, if the roll
+is 1, then that, if the roll is 2, then the other. It writes out the roll each
+time, and so it rolls again for each question. Is it 0? No, it's 1. Is it 1? No,
+it's 2. Is it 2? No, it's 0. Then it isn't anything.
+
+**Bug**, [SPARK-62685](https://issues.apache.org/jira/browse/SPARK-62685), open.
+It takes a random key and a map built in the query from a column. Roll in a
+subquery, give the result a name, and look that up.
+
 ### It depends on a row in another table
 
-*At least a filter on this table looks at this table.*
+*No dice, no lists, no second column. A filter on this table looks at this
+table.*
 
 <!-- examples/copied_filter.py -->
 ```python
@@ -900,9 +1446,50 @@ nobody wrote, over a row nobody asked for.
 for Spark 4.4.0, which doesn't copy filters that can fail. Until then,
 `spark.sql.constraintPropagation.enabled = false` turns the copying off.
 
+### It depends on the smallest number in another table
+
+*That was an error, and errors are honest. `LIMIT 2` leaves no room for a wrong
+answer.*
+
+<!-- examples/lost_limit.py -->
+```python
+from wtf import duckdb
+
+setup = """
+    CREATE TABLE a AS FROM (VALUES (1), (2), (3), (4), (5)) t(id);
+    CREATE TABLE b AS FROM (VALUES (1, 10), (2, 20)) t(id, price);
+"""
+query = "SELECT a.id FROM a LEFT JOIN b ON a.id = b.id AND b.price < 10 LIMIT 2"
+duckdb(setup + query)
+duckdb(setup + "INSERT INTO b VALUES (6, 9);" + query)
+duckdb(setup + query + " OFFSET 0")
+```
+
+```text
+DuckDB  1, 2, 3, 4, 5
+DuckDB  1, 2
+DuckDB  1, 2
+```
+
+`LIMIT 2` returns five rows. Add a row to `b` that matches nothing in `a`, and
+it returns two.
+
+DuckDB knows the smallest and largest value of each column. The cheapest price
+in `b` is 10, so nothing costs less than 10, and DuckDB plans the join with an
+empty table on the right. Then it estimates the size of the result: five rows
+times no rows is no rows. A `LIMIT 2` on no rows is a waste of time, so out it
+goes. But this is a `LEFT JOIN`, which keeps all five.
+
+The new row costs 9. Now something might match, and the limit stays.
+
+**Bug**, [duckdb#30364](https://github.com/duckdb/duckdb/issues/30364), new in
+2.0 and already fixed on DuckDB's main branch, but not in 2.0.1. Until then,
+`OFFSET 0` keeps the limit in place, which makes it the most useful nothing in
+SQL.
+
 ### It depends on a row that doesn't exist
 
-*So a row in the other table can hurt you. Then a table without rows is
+*So the rows in the other table can hurt you. Then a table without rows is
 harmless.*
 
 <!-- examples/empty_join.py -->
@@ -935,9 +1522,51 @@ nothing to do.
 **Bug**, reported as [duckdb#29616](https://github.com/duckdb/duckdb/issues/29616)
 and open. `nullif(x, 0)` makes the division safe wherever it runs.
 
+### It depends on the language your computer speaks
+
+*So the query matters, and so does every table in it. At least those are the
+only two things that do.*
+
+<!-- examples/dotless.py -->
+```python
+from wtf import duckdb, session, spark
+
+query = "SELECT lower('CITY'), lower('CITÉ'), lower('CITÉ') = 'cité'"
+Locale = session()._jvm.java.util.Locale
+before = Locale.getDefault()
+for language in ("en", "tr"):
+    Locale.setDefault(Locale.forLanguageTag(language))  # as java -Duser.language=... does
+    spark(query, label=language)
+Locale.setDefault(before)
+duckdb(query)
+```
+
+```text
+en      'city' | 'cité' | true
+tr      'city' | 'cıté' | false
+DuckDB  'city' | 'cité' | true
+```
+
+On a computer that is set to Turkish, `lower('CITÉ')` isn't `'cité'`.
+
+Turkish has two letters i, one with a dot and one without, and the lower case of
+`I` is the one without. That is correct, in Turkish. Spark asks the Java it runs
+on for the lower case, and Java asks the computer what language it is in. On a
+cluster, each machine answers for itself.
+
+And `'CITY'`? That one is fine everywhere. Text in plain ASCII takes a faster
+path, which knows no Turkish. So your tests pass, and then, on a Turkish
+machine, one accent at the end of a word takes the dot off the i in the middle.
+
+**Bug**, [SPARK-62544](https://issues.apache.org/jira/browse/SPARK-62544), open.
+The [comment in the source](https://github.com/apache/spark/blob/v4.3.0/common/unsafe/src/main/java/org/apache/spark/sql/catalyst/util/CollationAwareUTF8String.java#L428-L443)
+promises rules that don't depend on a language. Starting Java with
+`-Duser.language=en` settles it.
+
 ### It depends on your computer
 
-*The same query on the same data, on the same version of the same engine.*
+*Then the same query, on the same data, on the same version of the same engine,
+in the same language.*
 
 <!-- examples/threads.py -->
 ```python
@@ -963,8 +1592,7 @@ for threads in ("1", "2", "3", "4"):
 4 threads: nan
 ```
 
-No strange values, no other table, no second column. There is nothing left to
-blame.
+No strange values, no other table, no Turkish. There is nothing left to blame.
 
 This is the number 0.1, a thousand times, and the question is how the column
 correlates with itself. With one thread, that is undefined. With two or three,
@@ -989,9 +1617,10 @@ differ on another processor.
 
 More than it looks like after five levels.
 
-Nearly every example here needs an ingredient: a NaN, a NULL, two types that
-almost match, a number at the edge of its type, or an expression that can fail
-on a row you thought was out of the way. Without one of them, joins join, sums
+Nearly every example here needs an ingredient: a NaN, a NULL, text that stands
+for something else, one name for two things, two types that almost match, a
+number at the edge of its type, or an expression that can fail on a row you
+thought was out of the way. Without one of them, joins join, sums
 of integers add up, and the three engines give the same answer. That is why the
 exceptions are worth collecting.
 
@@ -999,8 +1628,9 @@ So look for the ingredients:
 
 - **Compare like with like.** Give both sides the same type, unit and scale
   yourself, before the engine does it for you.
-- **Deal with NaN and NULL at the door**, when the data comes in. Later, every
-  function has its own opinion.
+- **Deal with NaN, NULL and text at the door**, when the data comes in. Later,
+  every function has its own opinion on what is missing and what is a date.
+- **Give everything one name**, and put the table in front of it.
 - **Say what you mean.** `NULLS LAST`, `power(2, 3)`, `date_trunc`, `isodow`.
   Every default is somebody's convention.
 - **Make an expression safe by itself**, with `nullif`, `try_divide` or
@@ -1016,7 +1646,7 @@ reorder and split work, and each of those shortcuts is correct until it meets a
 value that nobody expected. And they have users, whose nightly jobs depend on
 yesterday's answer, including the wrong ones.
 
-Five of the bugs on this page are already fixed for coming releases. That is
+Six of the bugs on this page are already fixed for coming releases. That is
 the other thing you can rely on: these projects read their bug reports. If you
 find something, [tell them first](CONTRIBUTING.md), and then us.
 
@@ -1032,7 +1662,7 @@ uv run --python 3.13 --with-requirements requirements.txt run.py
 Without uv, `pip install -r requirements.txt` and `python run.py` do the same.
 `python run.py sunday` runs one example.
 
-There are nine more in the [outtakes](OUTTAKES.md): good ones that didn't fit
+There are twelve more in the [outtakes](OUTTAKES.md): good ones that didn't fit
 the story. To add your own, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 The idea comes from [wtfjs](https://github.com/denysdovhan/wtfjs) and
